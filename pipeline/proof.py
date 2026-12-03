@@ -227,9 +227,11 @@ def process(info):
     for p in sorted(info):
         if info[p]['state'] != 'done': continue
         d = json.load(open(f'seg/p{p:02d}.json'))
-        ocr = info[p]['src'] == 'scan'
+        page_ocr = info[p]['src'] == 'scan'
         for k, a in enumerate(d['articles']):
             a['page'] = p
+            isai = bool(a.get('ai'))
+            ocr = page_ocr and not isai
             title = clean_title(a.get('title', ''), ocr)
             if not title or title[:1].islower() or title.endswith('…') or any(s in title.lower() for s in DROP_TITLES): continue
             if len(title) > 140: title = title[:140].rsplit(' ', 1)[0] + '…'
@@ -237,11 +239,11 @@ def process(info):
             a['deck'] = clean(spaced_fix(a.get('deck', '')), ocr)
             a['byline'] = re.sub(r"\(cid:\d+\)", "", a.get('byline', '')).strip(' ·')
             if re.fullmatch(r"[\W\d_ ·]*|AFP|AP|PTI|th|Reuters", a['byline'] or ''): a['byline'] = ''
-            move_bylines(a)
+            if not isai: move_bylines(a)
             paras = []
             for i, pr in enumerate(a['paras']):
                 t = clean(pr['t'], ocr)
-                if i == 0 and pr['k'] == 'p': t = fix_dropcap(t)
+                if i == 0 and pr['k'] == 'p' and not isai: t = fix_dropcap(t)
                 if pr['k'] == 'sub': t = re.sub(r"^[eo•·®©]\s+(?=[A-Z])", "", t)
                 t = re.sub(r"^(?:\S+\s?@\S+\s*)+", "", t)
                 if re.fullmatch(r"From P \d+", t.strip()): continue
@@ -249,17 +251,17 @@ def process(info):
                     a.setdefault('notes', []).append('The writer ' + t); continue
                 t = re.sub(r"\s*FULL (?:REPORT|VERSION) ON\s*\S*", "", t, flags=re.I)
                 if not t or not re.search(r"[A-Za-z]{2,}", t): continue
-                paras.append({'k': pr['k'] if len(t.split()) <= 14 else 'p', 't': t})
+                paras.append({'k': pr['k'] if (isai or len(t.split()) <= 14) else 'p', 't': t})
             a['paras'] = paras
             a['notes'] = [clean(n, ocr) for n in a.get('notes', []) if n and len(n.split()) >= 4][:6]
             a['words'] = sum(len(pr['t'].split()) for pr in paras if pr['k'] == 'p')
             if a['words'] < 100: continue
-            a['paper'] = info[p]['paper']; a['region'] = info[p]['region']; a['src'] = 'scan' if ocr else 'text'
+            a['paper'] = info[p]['paper']; a['region'] = info[p]['region']; a['src'] = 'scan' if page_ocr else 'text'
             a['id'] = f"p{p}-{k}"
             out.append(a)
-    out = [a for a in _merge_continuations(out) if _quality(a)]
+    out = [a for a in _merge_continuations(out) if a.get('ai') or _quality(a)]
     for a in out:
-        if _wordiness(a['title']) < 0.6:   # unreadable headline: fall back to the deck or opening words
+        if not a.get('ai') and _wordiness(a['title']) < 0.6:   # unreadable headline: fall back to the deck or opening words
             a['title'] = (a['deck'] if a['deck'] and _wordiness(a['deck']) >= 0.75 and len(a['deck']) < 140 else
                           ' '.join(a['paras'][0]['t'].split()[:10]).rstrip(',;:') + '…')
     out.sort(key=lambda a: (a['page'], a.get('order') if a.get('order') is not None else 50, -a['words']))
@@ -291,7 +293,7 @@ def _merge_continuations(arts):
         tw = len(a['title'].split())
         quoteish = a['title'].rstrip().endswith(('.', '?', '”', '"')) and tw >= 7 and a['src'] == 'scan'
         host = None
-        if (cont and a['words'] < 350) or (quoteish and a['words'] < 450):
+        if not a.get('ai') and ((cont and a['words'] < 350) or (quoteish and a['words'] < 450)):
             b = a['bbox']
             cands = [o for o in out if o['page'] == a['page'] and o['bbox']['y0'] <= b['y0'] + 5 and b['y0'] - o['bbox']['y1'] < 120 and
                      min(o['bbox']['x1'], b['x1']) - max(o['bbox']['x0'], b['x0']) > -20]

@@ -169,7 +169,7 @@
     lines = lines.filter(l => l.s >= 0.55 * body);
     let blocks = buildBlocks(lines, body);
     blocks.forEach(b => b.kind = classify(b, body, pg.src));
-    const rawBlocks = blocks.map(b => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, s: b.s, kind: b.kind, n: b.lines.length }));
+    const rawBlocks = blocks.map(b => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, s: b.s, kind: b.kind, n: b.lines.length, text: b.lines.map(l => l.t).join('\n') }));
     if (ov.demote) blocks.forEach(b => { if (b.kind === 'hl' && ov.demote.some(s => b.text.includes(s))) b.kind = 'body'; });
     if (ov.dropText) blocks = blocks.filter(b => !ov.dropText.some(s => b.text.includes(s)));
     // manual region groups: blocks inside region rects are forced together

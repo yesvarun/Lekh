@@ -9,4 +9,5 @@ for (const p of process.argv.slice(2)) {
   const pg = JSON.parse(fs.readFileSync(`lines/p${pp}.json`, 'utf8'));
   const r = S.segmentPage(pg, ov[p], w => V.has(w));
   fs.writeFileSync(`seg/p${pp}.json`, JSON.stringify({ page: +p, w: pg.w, h: pg.h, body: r.body, articles: r.articles }));
+  fs.writeFileSync(`seg/p${pp}.blocks.json`, JSON.stringify({ page: +p, w: pg.w, h: pg.h, body: r.body, blocks: r.blocks }));
 }

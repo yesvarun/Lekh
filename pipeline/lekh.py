@@ -417,20 +417,30 @@ class Edition:
         self.proof = proof
         proof.load(os.getcwd())
         self.info = info
+        import ai
+        self.ai = ai; self.prov = ai.Provider()
         run_seg(text_pages, {})
         self.status = {'running': True, 'done': len(text_pages), 'total': n, 'msg': 'Text pages ready; scanning the rest…', 'started': int(t0)}
         self.write(); self.publish(f'Lekh {a.id}: text pages')
         # scanned pages, one by one
         batch_t = time.time()
         for k, p in enumerate(scan_pages):
-            self.status['msg'] = f'Scanning page {p} ({k + 1}/{len(scan_pages)})'
+            self.status['msg'] = f'Scanning page {p} ({k + 1}/{len(scan_pages)})' + (' · AI proofreading' if self.prov.on else '')
             try:
                 self.ocr_page(p)
+                if info[p]['state'] == 'done': self.refine(p)
             except Exception as e:
                 log('page', p, 'failed:', e); info[p]['state'] = 'failed'
             self.status['done'] += 1
             if time.time() - batch_t > a.batch_secs or k == len(scan_pages) - 1:
                 self.write(); self.publish(f'Lekh {a.id}: scanned {k + 1}/{len(scan_pages)}'); batch_t = time.time()
+        if self.prov.on:   # AI pass over typed pages too: article grouping, headlines, reading order
+            for k, p in enumerate(text_pages):
+                self.status['msg'] = f'AI check of typed page {p} ({k + 1}/{len(text_pages)})'
+                self.refine(p)
+                if time.time() - batch_t > a.batch_secs or k == len(text_pages) - 1:
+                    self.write(); self.publish(f'Lekh {a.id}: AI checked typed pages {k + 1}/{len(text_pages)}'); batch_t = time.time()
+            log('AI usage:', dict(self.ai.STATS))
         self.status.update(running=False, msg='All pages processed', finished=int(time.time()))
         self.write(); self.publish(f'Lekh {a.id}: done')
         log(f'finished in {time.time() - t0:.0f}s')
@@ -455,6 +465,13 @@ class Edition:
         run_seg([p], {p: {'regions': regions, 'autoOff': True}})
         info['state'] = 'done'
         os.remove(png)
+
+    def refine(self, p):
+        if not self.prov.on: return
+        try:
+            self.ai.refine_page(self.prov, p, self.info[p], None, lambda q: self.proof._render_color(self.pdf, q))
+        except Exception as e:
+            log('AI step failed on page', p, e)
 
     def write(self):
         arts = self.proof.process(self.info)
