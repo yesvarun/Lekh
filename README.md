@@ -1,0 +1,53 @@
+# Lekh — daily editorial reader
+
+Feed it the day's **All English Editorials** PDF from your phone. It turns every page, typed and scanned,
+into clean, proofread articles with their pictures, and keeps a Lens view of the original page with
+copyable text. Long-press any word to look it up in **Kosh** and save it with its sentence.
+
+Live app: **https://yesvarun.github.io/lekh/**
+
+## One-time setup (phone)
+
+1. **Pages:** repo → Settings → Pages → *Deploy from a branch* → `main` / root → Save.
+2. **Actions permission:** repo → Settings → Actions → General → Workflow permissions →
+   *Read and write permissions* → Save.
+3. **Token for the app:** github.com → Settings → Developer settings → Personal access tokens →
+   **Fine-grained tokens** → Generate new token
+   - Repository access: *Only select repositories* → `yesvarun/lekh`
+   - Permissions: **Contents: Read and write**, **Actions: Read and write**
+   - Copy the token → open Lekh → ⤓ button → *GitHub connection* → paste → Save token.
+     (It is stored only on that phone.)
+4. Open the app in Chrome → ⋮ → *Add to Home screen* (installs it like an app).
+
+## Every day
+
+Lekh → ⤓ → **Choose PDF → process on GitHub** → pick the PDF.
+
+- Upload progress shows in the bar at the top.
+- Text pages appear after ~3–5 minutes; scanned pages (Express, BusinessLine, FE, FT, Guardian, NYT,
+  WSJ…) are added in batches as they finish — the bar shows pages done / total. Full edition: ~20–30 min.
+- You can close the app; it picks up the progress when you reopen it.
+- Older editions stay in the date picker (last 14 are kept).
+
+No API keys, no paid services: GitHub Actions does the OCR for free on public repos.
+
+## How it works
+
+| Part | What it does |
+|---|---|
+| `index.html` | The reader app (library, reader, view settings, Lens, Kosh lookup, upload + progress). |
+| `segment.js` | Turns positioned text lines into articles (columns, headlines, decks, drop caps, pull quotes). Used by the processor and by the app's offline import. |
+| `pipeline/lekh.py` | The processor. Text pages: the PDF's own text layer. Scanned pages: 300-dpi OCR of the page, automatic article detection, then each article is re-read column by column with drop caps masked; the better reading is kept. |
+| `pipeline/proof.py` | Proofreading: de-hyphenation, split/merged words, dropped first letters, bylines, titles, image crops, Lens text. |
+| `.github/workflows/process.yml` | Runs the processor when the app uploads a PDF, publishing results in stages. |
+| `data` branch | Processed editions (`editions/<date>/edition.json`, page images, Lens text). Written only by the Action. |
+
+**Kosh:** because both apps live on `yesvarun.github.io`, words you save in Lekh go straight into
+Kosh's saved list with the sentence and article they came from; saved words are underlined in articles.
+Definitions come from Kosh's offline WordNet files (`/kosh/dict/`), falling back to dictionaryapi.dev.
+
+**If processing fails:** repo → Actions → *Process editorial PDF* → open the red run to see the error.
+You can re-run it from there (*Run workflow*, paste the `inbox-…` branch name) as long as the inbox branch exists.
+
+**Offline import:** ⤓ → *process on this phone* works without GitHub (text pages fine, scanned pages
+slower and rougher, kept on that phone only).

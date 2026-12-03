@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16213f"/>
+      <stop offset="1" stop-color="#0b1226"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbf5e6"/>
+      <stop offset="1" stop-color="#efe4c8"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd36b"/>
+      <stop offset="1" stop-color="#e09a1f"/>
+    </linearGradient>
+    <clipPath id="lensclip"><circle cx="318" cy="300" r="92"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- newspaper sheet -->
+  <g transform="rotate(-6 236 250)">
+    <rect x="96" y="96" width="280" height="330" rx="18" fill="url(#paper)"/>
+    <rect x="124" y="124" width="224" height="30" rx="6" fill="#16213f"/>
+    <g fill="#16213f" opacity=".28">
+      <rect x="124" y="172" width="104" height="9" rx="4"/>
+      <rect x="124" y="190" width="104" height="9" rx="4"/>
+      <rect x="124" y="208" width="88" height="9" rx="4"/>
+      <rect x="124" y="234" width="104" height="9" rx="4"/>
+      <rect x="124" y="252" width="104" height="9" rx="4"/>
+      <rect x="124" y="270" width="96" height="9" rx="4"/>
+      <rect x="124" y="296" width="104" height="9" rx="4"/>
+      <rect x="124" y="314" width="104" height="9" rx="4"/>
+      <rect x="124" y="332" width="70" height="9" rx="4"/>
+      <rect x="244" y="172" width="104" height="9" rx="4"/>
+      <rect x="244" y="190" width="104" height="9" rx="4"/>
+      <rect x="244" y="208" width="104" height="9" rx="4"/>
+      <rect x="244" y="226" width="80" height="9" rx="4"/>
+      <rect x="124" y="370" width="224" height="9" rx="4"/>
+      <rect x="124" y="388" width="180" height="9" rx="4"/>
+    </g>
+  </g>
+  <!-- lens: inside shows crisp text lines -->
+  <g clip-path="url(#lensclip)">
+    <circle cx="318" cy="300" r="92" fill="#fffaf0"/>
+    <g fill="#16213f">
+      <rect x="240" y="244" width="150" height="14" rx="7"/>
+      <rect x="240" y="270" width="132" height="14" rx="7"/>
+      <rect x="240" y="296" width="150" height="14" rx="7"/>
+      <rect x="240" y="322" width="110" height="14" rx="7"/>
+      <rect x="240" y="348" width="140" height="14" rx="7"/>
+    </g>
+    <rect x="226" y="290" width="190" height="26" fill="#ffd36b" opacity=".55"/>
+  </g>
+  <circle cx="318" cy="300" r="92" fill="none" stroke="url(#gold)" stroke-width="22"/>
+  <path d="M384 368 L440 424" stroke="url(#gold)" stroke-width="34" stroke-linecap="round"/>
+  <circle cx="290" cy="268" r="18" fill="#fff" opacity=".35"/>
+</svg>
