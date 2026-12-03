@@ -571,7 +571,7 @@ function addSheet(){
     <button class="btn pri" id="aCloud" style="width:100%;justify-content:center;margin:8px 0 4px" ${has?'':'disabled'}>Choose PDF → process on GitHub</button>
     ${has?'':'<p class="note" style="color:var(--accent)">One-time: add your GitHub token below.</p>'}
     <details style="margin-top:12px" ${has?'':'open'}><summary style="font-size:14px;cursor:pointer">GitHub connection ${has?'✓':''}</summary>
-      <p class="note">github.com → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate. Repository access: <b>Only select repositories → ${CFG.owner}/${CFG.repo}</b>. Permissions: <b>Contents: Read and write</b> and <b>Actions: Read and write</b>. The token stays on this phone.</p>
+      <p class="note"><a class="btn" style="margin:4px 0 8px" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Open GitHub token page ↗</a><br> Repository access: <b>Only select repositories → ${CFG.owner}/${CFG.repo}</b>. Permissions: <b>Contents: Read and write</b> and <b>Actions: Read and write</b>. The token stays on this phone.</p>
       <input class="field" id="aTok" type="password" placeholder="github_pat_…" value="${esc(ghToken())}" autocomplete="off">
       <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="aSave">Save token</button>${has?'<button class="btn" id="aClear">Remove</button>':''}</div>
     </details>
