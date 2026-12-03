@@ -8,41 +8,40 @@ Live app: **https://yesvarun.github.io/Lekh/**
 
 ## One-time setup (phone)
 
-1. **Pages:** repo → Settings → Pages → *Deploy from a branch* → `main` / root → Save.
-2. **Actions permission:** repo → Settings → Actions → General → Workflow permissions →
-   *Read and write permissions* → Save.
-3. **Token for the app:** github.com → Settings → Developer settings → Personal access tokens →
-   **Fine-grained tokens** → Generate new token
-   - Repository access: *Only select repositories* → `yesvarun/Lekh`
-   - Permissions: **Contents: Read and write**, **Actions: Read and write**
-   - Copy the token → open Lekh → ⤓ button → *GitHub connection* → paste → Save token.
-     (It is stored only on that phone.)
-4. **AI proofreading (recommended, free):** get a Gemini API key at **aistudio.google.com → Get API key**.
-   Repo → Settings → Secrets and variables → Actions → *New repository secret* → Name `GEMINI_API_KEY`, paste the key.
-   (Or use Claude instead: secret `ANTHROPIC_API_KEY` — works the same but costs roughly $3–5 per edition.)
-5. Open the app in Chrome → ⋮ → *Add to Home screen* (installs it like an app).
+1. Open **https://yesvarun.github.io/Lekh/** in Chrome → ⋮ → **Add to Home screen / Install app**.
+   (Needed so Lekh shows up in Android's Share menu.)
+2. Lekh → ⤓ → **Gemini key** → paste your free key from **aistudio.google.com/apikey** → *Check & save key*.
+   The key stays on the phone and is sent only to Google.
+
+No GitHub token needed.
 
 ## Every day
 
-Lekh → ⤓ → **Choose PDF → process on GitHub** → pick the PDF.
+In Telegram, on the PDF: **⋮ → Share → Lekh**. (Or *Save to Downloads*, then Lekh → ⤓ → *Choose PDF*.)
 
-- Upload progress shows in the bar at the top.
-- Text pages appear after ~3–5 minutes; scanned pages (Express, BusinessLine, FE, FT, Guardian, NYT,
-  WSJ…) are added in batches as they finish — the bar shows pages done / total. Full edition: ~20–30 min.
-- You can close the app; it picks up the progress when you reopen it.
-- Older editions stay in the date picker (last 14 are kept).
+- Text pages are ready in seconds.
+- Scanned pages are then read by Gemini one page at a time and added to the list as they finish; Gemini
+  also proofreads the typed pages, crops the photos into the articles and names each paper.
+  The bar shows pages done / total. Keep Lekh open (the screen stays on by itself) — if you leave midway,
+  it carries on the next time you open Lekh.
+- If Gemini's free quota runs out for the day, Lekh switches to the next free Gemini model; if all are used up,
+  the remaining scanned pages are read with on-phone OCR and **✨ Improve with AI** appears on the edition for the next day.
+- Pages · Lens: the original page with selectable text. On scanned pages the selectable layer is made on demand
+  the first time you open the page.
+- Old editions: pick them from the date menu; *Delete* on the edition removes it from the phone.
 
-GitHub Actions does the OCR for free on public repos. With the Gemini key the AI step stays inside
-Gemini's free daily quota (about 40 page requests per edition).
+## AI — what it does and why it can't make typed pages worse
 
-## AI proofreading — what it does and why it can't make things worse
+**Scanned pages (in the app):** Gemini gets the page image and transcribes every article word for word
+(headline, standfirst, byline, paragraphs, photo positions). Replies that are cut off keep the complete articles
+and are retried once.
 
-For every page the AI gets the page image plus the machine-read text in numbered column blocks. It decides
+**Typed pages:** for every page the AI gets the page image plus the machine-read text in numbered column blocks. It decides
 which blocks form each article and in what order, takes the headline, standfirst and byline exactly as
 printed, fixes reading errors against the image, and drops pull quotes, captions, ads and puzzles.
 
 Every AI article is then checked against the page's own words: if more than a few words aren't on the
-page (90% must match on scans, 97% on typed pages) or the text is shorter/longer than the columns it
+page (97% must match) or the text is shorter/longer than the columns it
 claims, the AI version is rejected and the normal version is kept. No key, quota used up, or an AI error
 → the edition is still published exactly as without AI. The run log (Actions) lists what was accepted
 and rejected, and the token usage.
@@ -51,7 +50,8 @@ and rejected, and the token usage.
 
 | Part | What it does |
 |---|---|
-| `index.html` | The reader app (library, reader, view settings, Lens, Kosh lookup, upload + progress). |
+| `index.html` | The reader app (library, reader, view settings, Lens, Kosh lookup) and the on-phone processor (PDF.js text layer + Gemini + Tesseract.js fallback, resumable, stored in IndexedDB). |
+| `sw.js` | Offline cache and the Share target (receives PDFs shared from Telegram). |
 | `segment.js` | Turns positioned text lines into articles (columns, headlines, decks, drop caps, pull quotes). Used by the processor and by the app's offline import. |
 | `pipeline/lekh.py` | The processor. Text pages: the PDF's own text layer. Scanned pages: 300-dpi OCR of the page, automatic article detection, then each article is re-read column by column with drop caps masked; the better reading is kept. |
 | `pipeline/ai.py` | Optional AI page restoration (Gemini or Claude) with word-level verification and fallback. |
@@ -66,5 +66,6 @@ Definitions come from Kosh's offline WordNet files (`/kosh/dict/`), falling back
 **If processing fails:** repo → Actions → *Process editorial PDF* → open the red run to see the error.
 You can re-run it from there (*Run workflow*, paste the `inbox-…` branch name) as long as the inbox branch exists.
 
-**Offline import:** ⤓ → *process on this phone* works without GitHub (text pages fine, scanned pages
-slower and rougher, kept on that phone only).
+**GitHub processor (optional, advanced):** ⤓ → *Advanced: GitHub processor* needs a fine-grained token
+(Contents + Actions: Read and write) and the `GEMINI_API_KEY` repo secret. It processes the PDF on GitHub
+Actions with 300-dpi Tesseract + Gemini and publishes the edition to the `data` branch so any device can read it.

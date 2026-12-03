@@ -303,7 +303,8 @@ function filtered(){
 }
 function renderChips(){
   const ed=S.cur; const papers=[...new Set(ed.articles.map(a=>a.paper).filter(Boolean))];
-  const base=[['all','All'],['india','India'],['intl','International'],['unread','Unread'],['saved','Saved'],['scan','From scans']];
+  const has=r=>ed.articles.some(a=>a.region===r);
+  const base=[['all','All'],has('India')&&['india','India'],has('International')&&['intl','International'],['unread','Unread'],['saved','Saved'],['scan','From scans']].filter(Boolean);
   $('#chips').innerHTML=base.concat(papers.map(p=>['p:'+p,p])).map(([v,l])=>`<button class="chip ${S.filter===v?'on':''}" data-f="${esc(v)}">${esc(l)}</button>`).join('');
 }
 function renderLib(){
@@ -354,9 +355,20 @@ function setStatus(){
     } else if(st.running){
       h+=`<b>${esc(ed.title)}</b> · ${esc(ed.date||'')}<br>${esc(st.msg||'Processing…')} · ${st.done}/${st.total} pages · ${ed.articles.length} articles so far${ed.cloud?' · scanned pages appear automatically':' · keep this tab open'}`;
     } else {
-      h+=`<b>${esc(ed.title)}</b> · ${esc(ed.date||'')}<br>${ed.articles.length} articles · ${pages} pages (${pages-scans} text, ${scans} scanned → OCR, proofread)`;
+      const aiN=ed.articles.filter(a=>a.ai).length;
+      h+=`<b>${esc(ed.title)}</b> · ${esc(ed.date||'')}<br>${ed.articles.length} articles · ${pages} pages (${pages-scans} text, ${scans} scanned)${ed.cloud?' · proofread':aiN?` · ${aiN} restored by Gemini`:''}`;
     }
-  } else if(!P){ h='No edition yet. Tap ⤓ to add today\'s PDF.'; }
+  } else if(!P){ h='No edition yet. Tap ⤓ to add today\'s PDF — or share it to Lekh from Telegram.'; }
+  if(ed&&!ed.cloud&&!ed.loading){
+    const st=ed.status||{}; const acts=[];
+    if(!st.running){
+      if(ed.pages.some(p=>p.pending)) acts.push('<a href="#" data-x="resume">Resume</a>');
+      else if(AI.key()&&ed.pages.some(p=>p.ai==='todo'||p.ai==='failed'||p.ai==='partial')) acts.push('<a href="#" data-x="improve">✨ Improve with AI</a>');
+      acts.push('<a href="#" data-x="del" style="color:var(--muted)">Delete</a>');
+    }
+    if(st.msg&&!st.running&&st.msg!=='Done') h+=`<br><span style="font-size:12.5px">${esc(st.msg)}</span>`;
+    if(acts.length) h+=`<div style="margin-top:6px;display:flex;gap:16px;font-size:13.5px">${acts.join('')}</div>`;
+  }
   $('#statusTxt').innerHTML=h;
   $('#statusBar').style.width=(pct*100).toFixed(1)+'%';
 }
@@ -434,6 +446,12 @@ async function openLens(p, art){
   if(LS.autoZoom){ const cw=LS.crop.x1-LS.crop.x0, avail=Math.min($('#lScroll').clientWidth-16,1600); const want=cw/Math.max(1,(d.w/1500)*avail)*0.55; LS.zoom=Math.max(1,Math.min(3,avail<700?want:1)); }
   $('#lImg').src=pageImgSrc(p);
   layoutLens();
+  const ed=S.cur, pg=!ed.cloud&&ed.pages.find(x=>x.p===p);
+  if(pg&&pg.src==='scan'&&!(pg.lines&&pg.lines.length)){
+    const hint=$('#lHint'), def=hint.dataset.def||(hint.dataset.def=hint.textContent);
+    const ok=await ensureLensLines(ed,pg,m=>{ if(LS.page===p) hint.textContent=m; });
+    if(LS.page===p&&ok){ hint.textContent=def; LS.data=await lensData(p); layoutLens(); }
+  }
   const hh='lens-'+p+(art?'-'+art.id:''); if(location.hash!=='#'+hh) location.hash=hh;
 }
 function layoutLens(){
@@ -585,31 +603,44 @@ async function cloudUpload(file){
 function addSheet(){
   const scrim=document.createElement('div'); scrim.className='scrim';
   const sh=document.createElement('div'); sh.className='sheet';
-  const has=!!ghToken();
+  const gk=AI.key(), has=!!ghToken();
   sh.innerHTML=`<h4>Add today's editorial PDF</h4>
-    <p class="note">The PDF goes to your GitHub repo. The processor scans every page at 300 dpi column by column, proofreads, and the edition appears here — text pages within a few minutes, scanned pages added as they finish. Read it on any device.</p>
-    <button class="btn pri" id="aCloud" style="width:100%;justify-content:center;margin:8px 0 4px" ${has?'':'disabled'}>Choose PDF → process on GitHub</button>
-    ${has?'':'<p class="note" style="color:var(--accent)">One-time: add your GitHub token below.</p>'}
-    <details style="margin-top:12px" ${has?'':'open'}><summary style="font-size:14px;cursor:pointer">GitHub connection ${has?'✓':''}</summary>
-      <p class="note"><a class="btn" style="margin:4px 0 8px" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Open GitHub token page ↗</a><br> Repository access: <b>Only select repositories → ${CFG.owner}/${CFG.repo}</b>. Permissions: <b>Contents: Read and write</b> and <b>Actions: Read and write</b>. The token stays on this phone.</p>
-      <input class="field" id="aTok" type="password" placeholder="github_pat_…" value="${esc(ghToken())}" autocomplete="off">
-      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="aSave">Check &amp; save token</button>${has?'<button class="btn" id="aClear">Remove</button>':''}</div>
-      <div class="note" id="aMsg" style="margin-top:8px"></div>
+    <button class="btn pri" id="aLocal" style="width:100%;justify-content:center;margin:6px 0 8px">Choose PDF</button>
+    <p class="note"><b>From Telegram:</b> on the PDF tap <b>⋮ → Share → Lekh</b> (works once Lekh is on your home screen: Chrome menu → <i>Add to Home screen / Install app</i>). Or <i>Save to Downloads</i> in Telegram and tap Choose PDF.</p>
+    <p class="note">Text pages appear in seconds. Scanned pages are then read by Gemini one by one and added to the list — keep Lekh open till the bar is full. If you leave midway it continues next time you open Lekh.</p>
+    <details style="margin-top:10px" ${gk?'':'open'}><summary style="font-size:14px;cursor:pointer">Gemini key ${gk?'✓':'(one time, free)'}</summary>
+      <p class="note">Gemini reads the scanned pages and proofreads the rest. Your key stays on this phone and is sent only to Google. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get / copy your key ↗</a></p>
+      <input class="field" id="aKey" type="password" placeholder="AIza…" value="${esc(gk)}" autocomplete="off">
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="aKeySave">Check &amp; save key</button>${gk?'<button class="btn" id="aKeyClear">Remove</button>':''}</div>
+      <div class="note" id="aKeyMsg" style="margin-top:8px"></div>
     </details>
-    <details style="margin-top:10px"><summary style="font-size:14px;cursor:pointer">Offline: process on this phone instead</summary>
-      <p class="note">No upload. Text pages come out fine; scanned pages need the in-browser OCR engine, which is slow and rougher than the GitHub processor. The result stays on this phone.</p>
-      <button class="btn" id="aLocal">Choose PDF → process here</button>
+    <details style="margin-top:10px"><summary style="font-size:14px;cursor:pointer;color:var(--muted)">Advanced: GitHub processor ${has?'✓':''}</summary>
+      <p class="note">Optional. Sends the PDF to your GitHub repo to be processed there and read on any device. Needs a fine-grained token for <b>${CFG.owner}/${CFG.repo}</b> with <b>Contents</b> and <b>Actions: Read and write</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Token page ↗</a></p>
+      <input class="field" id="aTok" type="password" placeholder="github_pat_…" value="${esc(ghToken())}" autocomplete="off">
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="aSave">Check &amp; save token</button>${has?'<button class="btn" id="aClear">Remove</button><button class="btn" id="aCloud">Choose PDF → GitHub</button>':''}</div>
+      <div class="note" id="aMsg" style="margin-top:8px"></div>
     </details>`;
   const close=()=>{scrim.remove();sh.remove();};
   scrim.onclick=close;
   sh.addEventListener('click',e=>{
     const id=e.target.id;
+    if(id==='aKeySave') checkGemini(sh.querySelector('#aKey').value.replace(/\s+/g,''), sh.querySelector('#aKeyMsg'));
+    if(id==='aKeyClear'){ store.set('gkey',''); AI.reset(); close(); addSheet(); }
     if(id==='aSave'){ const t=cleanToken(sh.querySelector('#aTok').value); sh.querySelector('#aTok').value=t; checkToken(t, sh.querySelector('#aMsg')); }
     if(id==='aClear'){ store.set('ghtoken',''); close(); addSheet(); }
     if(id==='aCloud'){ $('#file').dataset.mode='cloud'; $('#file').click(); close(); }
     if(id==='aLocal'){ $('#file').dataset.mode='local'; $('#file').click(); close(); }
   });
   document.body.append(scrim,sh);
+}
+async function checkGemini(k, el){
+  if(!/^[\w-]{20,}$/.test(k)){ el.innerHTML='<span style="color:var(--accent)">That doesn\'t look like a Gemini key (it starts with AIza…).</span>'; return; }
+  el.textContent='Checking with Google…';
+  try{
+    const r=await fetch(GEM+'models?pageSize=5&key='+encodeURIComponent(k));
+    if(r.ok){ store.set('gkey',k); store.set('quotaDay',''); AI.reset(); el.innerHTML='✓ Key works. Saved on this phone.'; setStatus(); const ed=S.cur; if(ed&&!ed.cloud&&!RUNNING.has(ed.id)&&workLeft(ed)) el.innerHTML+=' Tap <b>✨ Improve with AI</b> on the edition to redo its scanned pages.'; return; }
+    el.innerHTML=`<span style="color:var(--accent)">Google rejected this key (HTTP ${r.status}). Copy it again from AI Studio.</span>`;
+  }catch(e){ el.innerHTML='<span style="color:var(--accent)">No connection — try again.</span>'; }
 }
 
 /* ================= Kosh (dictionary) ================= */
@@ -715,18 +746,25 @@ document.addEventListener('selectionchange',()=>{
 chip.addEventListener('mousedown',e=>e.preventDefault());
 chip.addEventListener('click',()=>{ if(chipCtx) openDefine(chipCtx.word,chipCtx.ctx); });
 
-/* ================= importer (PDF.js + Tesseract.js) ================= */
+/* ================= importer: PDF.js text + Gemini (your free key, straight from this phone) + Tesseract fallback ================= */
 const LIBS={tess:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'};
 const abs=p=>new URL(p,location.href).href;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function loadScript(src){ return new Promise((res,rej)=>{ if(document.querySelector(`script[src="${src}"]`)) return res(); const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Could not load '+src)); document.head.appendChild(s); }); }
 const IDB={
   db:null,
-  async open(){ if(this.db) return this.db; return this.db=await new Promise((res,rej)=>{ const r=indexedDB.open('lekh',1); r.onupgradeneeded=()=>r.result.createObjectStore('eds',{keyPath:'id'}); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); },
-  async put(v){ try{ const db=await this.open(); await new Promise((res,rej)=>{const t=db.transaction('eds','readwrite'); t.objectStore('eds').put(v); t.oncomplete=res; t.onerror=()=>rej(t.error);}); }catch(e){ console.warn('IDB put failed',e); } },
-  async all(){ try{ const db=await this.open(); return await new Promise((res,rej)=>{const t=db.transaction('eds'); const q=t.objectStore('eds').getAll(); q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error);}); }catch(e){ return []; } },
-  async del(id){ try{ const db=await this.open(); const t=db.transaction('eds','readwrite'); t.objectStore('eds').delete(id);}catch(e){} }
+  async open(){ if(this.db) return this.db; return this.db=await new Promise((res,rej)=>{ const r=indexedDB.open('lekh',2); r.onupgradeneeded=()=>{ const d=r.result; if(!d.objectStoreNames.contains('eds')) d.createObjectStore('eds',{keyPath:'id'}); if(!d.objectStoreNames.contains('pdfs')) d.createObjectStore('pdfs'); }; r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); },
+  async tx(st,mode,fn){ const db=await this.open(); return new Promise((res,rej)=>{ const t=db.transaction(st,mode); const q=fn(t.objectStore(st)); t.oncomplete=()=>res(q&&q.result); t.onerror=()=>rej(t.error); t.onabort=()=>rej(t.error); }); },
+  async put(v){ try{ await this.tx('eds','readwrite',s=>s.put(v)); }catch(e){ console.warn('IDB put failed',e); } },
+  async all(){ try{ return await this.tx('eds','readonly',s=>s.getAll()); }catch(e){ return []; } },
+  async del(id){ try{ await this.tx('eds','readwrite',s=>s.delete(id)); await this.tx('pdfs','readwrite',s=>s.delete(id)); }catch(e){} },
+  async putPdf(id,blob){ try{ await this.tx('pdfs','readwrite',s=>s.put(blob,id)); return true; }catch(e){ console.warn('PDF not stored',e); return false; } },
+  async getPdf(id){ try{ return await this.tx('pdfs','readonly',s=>s.get(id)); }catch(e){ return null; } },
+  async pdfKeys(){ try{ return await this.tx('pdfs','readonly',s=>s.getAllKeys()); }catch(e){ return []; } },
+  async delPdf(id){ try{ await this.tx('pdfs','readwrite',s=>s.delete(id)); }catch(e){} }
 };
-function serialEd(ed){ return {id:ed.id,title:ed.title,date:ed.date,pages:ed.pages,articles:ed.articles,status:{running:false,done:ed.status.done,total:ed.status.total}}; }
+function serialEd(ed){ return {id:ed.id,title:ed.title,date:ed.date,name:ed.name,size:ed.size,pages:ed.pages,articles:ed.articles,status:{running:false,done:ed.status.done,total:ed.status.total,msg:ed.status.running?'Paused':ed.status.msg}}; }
+const saveEd=ed=>IDB.put(serialEd(ed));
 
 // text-layer -> positioned lines (gutter-aware, mirrors the build pipeline)
 function textLines(items, vp){
@@ -737,7 +775,7 @@ function textLines(items, vp){
     const size=Math.hypot(tx[2],tx[3]); if(size<3) continue;
     if(Math.abs(tx[1])>0.01*size) continue; // rotated
     const x=tx[4], base=tx[5], width=it.width*vp.scale;
-    const str=it.str; const n=str.length; let i=0;
+    const str=it.str; const n=str.length;
     for(const m of str.matchAll(/\S+/g)){
       const a=m.index, b=a+m[0].length;
       words.push({t:m[0], x0:x+width*a/n, x1:x+width*b/n, y0:base-size*0.82, y1:base+size*0.18, s:size, bottom:base});
@@ -775,11 +813,13 @@ function ocrLines(data, k){
   else (data.blocks||[]).forEach(b=>(b.paragraphs||[]).forEach(p=>(p.lines||[]).forEach(pushLine)));
   return out;
 }
-function finishArticles(arts, page, ed, src, words){
+let artSeq=0;
+const newId=p=>'i'+p+'_'+(Date.now()%1e6).toString(36)+(artSeq++).toString(36);
+function finishArticles(arts, page, ed, src, words, paper){
   const isWord=w=>words.has(w);
   for(const a of arts){
-    a.page=page; a.src=src; a.region='Imported'; a.paper=ed.title;
-    a.id='i'+page+'_'+Math.random().toString(36).slice(2,7);
+    a.page=page; a.src=src; a.region=''; a.paper=paper||ed.title;
+    a.id=newId(page);
     a.paras=a.paras.map(p=>({k:p.k,t:p.t.replace(/\s+([,.;:!?])/g,'$1').replace(/(\w)-\s(\w)/g,(m,x,y)=>x+'-'+y)})).filter(p=>/[A-Za-z]{2}/.test(p.t));
     // drop-cap repair: first word starting lower-case
     if(a.paras[0]&&/^[a-z]/.test(a.paras[0].t)){ const fw=a.paras[0].t.match(/^[a-z]+/)[0]; for(const L of 'TIAWSOHNMBCDEFGLPR'){ if(isWord((L+fw).toLowerCase())){ a.paras[0].t=L+a.paras[0].t; break; } } }
@@ -791,74 +831,411 @@ function finishArticles(arts, page, ed, src, words){
 }
 let wakeLock=null;
 async function keepAwake(on){ try{ if(on&&'wakeLock' in navigator&&!wakeLock){ wakeLock=await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release',()=>wakeLock=null);} if(!on&&wakeLock){ await wakeLock.release(); wakeLock=null; } }catch(e){} }
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && S.editions.some(e=>!e.cloud&&e.status&&e.status.running)){ wakeLock=null; keepAwake(true); } });
+
+/* ---------- Gemini ---------- */
+const GEM='https://generativelanguage.googleapis.com/v1beta/';
+const today=()=>new Date().toISOString().slice(0,10);
+const AI={
+  key:()=>store.get('gkey',''),
+  dead:'', models:null, mi:0, maxOut:65536, noThink:false, noRes:false, minuteWaits:0,
+  on(){ return !!this.key() && !this.dead && store.get('quotaDay','')!==today(); },
+  reset(){ this.dead=''; this.models=null; this.mi=0; },
+  async init(){
+    if(this.models) return;
+    let names=[];
+    try{
+      const r=await fetch(GEM+'models?pageSize=300&key='+encodeURIComponent(this.key()));
+      if(r.status===400||r.status===401||r.status===403){ this.dead='key'; return; }
+      const j=await r.json();
+      for(const m of j.models||[]){
+        const n=m.name.split('/').pop();
+        if(!(m.supportedGenerationMethods||[]).includes('generateContent')) continue;
+        if(!/^gemini-\d/.test(n)||!n.includes('flash')) continue;
+        if(/tts|image|live|audio|embedding|exp|thinking|transcribe|translate|\d{3,}$/.test(n)) continue;
+        names.push(n);
+      }
+    }catch(e){}
+    const ver=n=>{ const m=n.match(/gemini-(\d+)(?:\.(\d+))?/); return [n.includes('lite')?0:1, +m[1], +(m[2]||0), n.includes('preview')?0:1, -n.length]; };
+    names=[...new Set(names)].sort((a,b)=>{ const x=ver(a), y=ver(b); for(let i=0;i<x.length;i++) if(x[i]!==y[i]) return y[i]-x[i]; return 0; });
+    this.models=names.length?names:['gemini-flash-latest','gemini-flash-lite-latest']; this.mi=0;
+  },
+  next(){ this.minuteWaits=0; if(this.models&&this.mi+1<this.models.length){ this.mi++; return true; } return false; },
+  // parts: Gemini content parts. Returns {text, finish, model} or null.
+  async ask(parts, onWait){
+    await this.init(); if(this.dead) return null;
+    for(let attempt=0; attempt<10 && !this.dead; attempt++){
+      const model=this.models[this.mi];
+      const gc={temperature:0, responseMimeType:'application/json', maxOutputTokens:this.maxOut};
+      if(!this.noRes) gc.mediaResolution='MEDIA_RESOLUTION_HIGH';
+      if(!this.noThink){ if(/gemini-2\.5/.test(model)&&!model.includes('pro')) gc.thinkingConfig={thinkingBudget:0}; else if(/gemini-[3-9]/.test(model)) gc.thinkingConfig={thinkingLevel:'minimal'}; }
+      let r, txt='';
+      try{
+        r=await fetch(GEM+'models/'+model+':generateContent?key='+encodeURIComponent(this.key()),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:gc})});
+        txt=await r.text();
+      }catch(e){ onWait&&onWait(10,'No internet — retrying'); await sleep(10000); continue; }
+      if(r.ok){
+        let j; try{ j=JSON.parse(txt); }catch(e){ continue; }
+        const c=(j.candidates||[])[0]; if(!c) return {text:'',finish:'BLOCKED',model};
+        return {text:((c.content&&c.content.parts)||[]).filter(p=>!p.thought).map(p=>p.text||'').join(''), finish:c.finishReason, model};
+      }
+      const msg=txt.slice(0,1500);
+      console.warn('Gemini',r.status,model,msg.slice(0,300));
+      if(r.status===400){
+        if(/API key not valid|API_KEY_INVALID/i.test(msg)){ this.dead='key'; break; }
+        if(/max_?output_?tokens/i.test(msg)&&this.maxOut>8192){ this.maxOut=this.maxOut>32768?32768:8192; continue; }
+        if(/thinking/i.test(msg)&&!this.noThink){ this.noThink=true; continue; }
+        if(/media_?resolution/i.test(msg)&&!this.noRes){ this.noRes=true; continue; }
+        if(/not found|not supported|unsupported/i.test(msg)){ if(this.next()) continue; this.dead='model'; break; }
+        if(!this.noThink){ this.noThink=true; continue; }
+        if(!this.noRes){ this.noRes=true; continue; }
+        return null;
+      }
+      if(r.status===401||r.status===403){ this.dead='key'; break; }
+      if(r.status===404){ if(this.next()) continue; this.dead='model'; break; }
+      if(r.status===429){
+        const perMin=/per ?minute|PerMinute/i.test(msg), perDay=/per ?day|PerDay|daily/i.test(msg), zero=/limit: ?0\b/.test(msg);
+        if(zero||(perDay&&!perMin)||this.minuteWaits>=3){ if(this.next()) continue; this.dead='quota'; store.set('quotaDay',today()); break; }
+        this.minuteWaits++;
+        const m=msg.match(/retry in ([\d.]+)\s*s/i)||msg.match(/"retryDelay":\s*"(\d+)s"/); const w=Math.min(90,(m?Math.ceil(+m[1]):30)+2);
+        onWait&&onWait(w,'Gemini per-minute limit — waiting'); await sleep(w*1000); continue;
+      }
+      onWait&&onWait(8,'Gemini busy — retrying'); await sleep(Math.min(60000,4000*2**Math.min(attempt,4)));
+    }
+    return null;
+  }
+};
+function blobB64(blob){ return new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(String(fr.result).split(',')[1]); fr.onerror=()=>rej(fr.error); fr.readAsDataURL(blob); }); }
+// Pull a JSON object out of a reply; if the reply was cut off, keep the articles that are complete.
+function parseAI(txt){
+  if(!txt) return null; txt=txt.trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
+  const i=txt.indexOf('{'); if(i<0) return null;
+  try{ return JSON.parse(txt.slice(i, txt.lastIndexOf('}')+1)); }catch(e){}
+  try{ return JSON.parse(txt.slice(i, txt.lastIndexOf('}')+1).replace(/,\s*([\]}])/g,'$1')); }catch(e){}
+  const k=txt.indexOf('"articles"'); if(k<0) return null;
+  const s=txt.indexOf('[',k); const arts=[]; let depth=0, start=-1, inStr=false, esc_=false;
+  for(let j=s+1;j<txt.length;j++){
+    const ch=txt[j];
+    if(inStr){ if(esc_) esc_=false; else if(ch==='\\') esc_=true; else if(ch==='"') inStr=false; continue; }
+    if(ch==='"'){ inStr=true; continue; }
+    if(ch==='{'){ if(depth===0) start=j; depth++; }
+    else if(ch==='}'){ depth--; if(depth===0&&start>=0){ try{ arts.push(JSON.parse(txt.slice(start,j+1))); }catch(e){} start=-1; } }
+    else if(ch===']'&&depth===0) break;
+  }
+  const pm=txt.match(/"paper"\s*:\s*"([^"]*)"/);
+  return arts.length? {paper:pm?pm[1]:'', articles:arts, partial:true} : null;
+}
+const COMMON_RULES=`- "title": the headline exactly as printed (not a section label like OPINION / EDITORIAL / EXPLAINED / EDIT). "deck": the standfirst / sub-headline under it, if any. "byline": author name(s) as printed, plus designation if printed with the name. "note": the author's bio line (e.g. "The writer is ..."), if printed.
+- "paragraphs": the article's full text in reading order, one string per printed paragraph. A subheading inside an article is its own paragraph starting with "## ".
+- Use ONLY the words printed on the page. Never summarise, shorten, paraphrase, modernise, translate or add anything. Every sentence appears once, in order.
+- Join words hyphenated at line ends, include the large first letter (drop cap), keep the paper's own spelling.
+- "photos": boxes of photographs, charts or illustrations that belong to the article (not adverts or logos), each [ymin, xmin, ymax, xmax] scaled 0-1000 to the image; [] if none.
+- "paper": the newspaper's name as printed in the page header or masthead (e.g. "The Hindu", "Mint"); "" if not visible.
+- Do NOT include: mastheads, section labels, dates, page numbers, pull quotes (large text repeating a line of the article), photo captions and credits, adverts, crosswords, sudoku, weather, quizzes, cartoons.
+- Letters to the editor: one article titled "Letters to the Editor"; each letter's heading as a "## " paragraph, the writer's name and place as its own short paragraph after the letter.
+- Short news items count as articles. If an article continues from or to another page, keep what is on this page.
+- A page with no articles (cover, advert, puzzle) returns {"paper":"","articles":[]}.`;
+const SCAN_PROMPT=`You are transcribing ONE scanned newspaper page (opinion / editorial pages) for a reading app.
+
+Return JSON exactly in this shape:
+{"paper":"","articles":[{"title":"","deck":"","byline":"","note":"","box":[0,0,1000,1000],"photos":[],"paragraphs":["..."]}]}
+
+Rules
+- Transcribe EVERY article on the page completely, word for word, following the columns as printed (an article can run over several columns).
+- "box": the area the article covers on the page, [ymin, xmin, ymax, xmax] scaled 0-1000 to the image.
+- If a few letters are hard to read, use the context of the sentence; never invent whole words or sentences.
+${COMMON_RULES}`;
+const TEXT_PROMPT=`You are restoring a newspaper page (opinion / editorial pages) for a reading app.
+
+You get:
+1. An image of ONE newspaper page.
+2. The page's text from its text layer, split into numbered BLOCKS (a block is a chunk of one column). The words are accurate but the blocks are NOT in reading order.
+
+Return JSON exactly in this shape:
+{"paper":"","articles":[{"title":"","deck":"","byline":"","note":"","blocks":[3,7,8],"photos":[],"paragraphs":["..."]}],"skip":[1,2]}
+
+Rules
+- "blocks": ids of every block that belongs to the article, in reading order (follow the columns as printed). Put ids of blocks that are only excluded material (see below) in "skip".
+- Change only line-break hyphens, run-together or split words and obvious glitches; otherwise copy the block text.
+${COMMON_RULES}
+
+BLOCKS:
+`;
+const aiWords=t=>(String(t||'').toLowerCase().match(/[a-z]+/g)||[]);
+function lev(a,b){ const m=a.length,n=b.length; if(!m||!n) return Math.max(m,n); let prev=Array.from({length:n+1},(_,j)=>j); for(let i=1;i<=m;i++){ const cur=[i]; for(let j=1;j<=n;j++) cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1)); prev=cur; } return prev[n]; }
+// Share of the model's words that really are on the page (allowing small corrections) + length ratio.
+function verifyAI(paras, srcText, pool){
+  const mw=aiWords(paras.join(' ')), sw=aiWords(srcText);
+  if(mw.length<40) return {ok:false,share:0,ratio:0};
+  const plist=[...pool]; const memo=new Map(); let ok=0;
+  for(const w of mw){
+    if(pool.has(w)){ ok++; continue; }
+    let v=memo.get(w);
+    if(v===undefined){ v= w.length<=2 || plist.some(x=>Math.abs(x.length-w.length)<=2 && 1-lev(x,w)/Math.max(x.length,w.length)>=0.72) || plist.some(x=>x.length>=4&&Math.abs(x.length-w.length)<=4&&(w.startsWith(x)||x.startsWith(w))); memo.set(w,v); }
+    if(v) ok++;
+  }
+  const share=ok/mw.length, ratio=mw.length/Math.max(1,sw.length);
+  return {ok:share>=0.97&&ratio>=0.85&&ratio<=1.25, share, ratio};
+}
+function cleanParas(list){
+  const out=[]; let rep=0;
+  for(const x of list||[]){ const t=String(x||'').replace(/\s+/g,' ').trim(); if(!t) continue; if(out.length&&out[out.length-1]===t){ if(++rep>1) continue; } else rep=0; out.push(t); }
+  return out;
+}
+const boxToPage=(b,pg)=>Array.isArray(b)&&b.length===4&&b.every(v=>isFinite(+v)) ? {x0:Math.max(0,+b[1])/1000*pg.w, y0:Math.max(0,+b[0])/1000*pg.h, x1:Math.min(1000,+b[3])/1000*pg.w, y1:Math.min(1000,+b[2])/1000*pg.h} : null;
+async function cropPhotos(blob, W, H, boxes){
+  const out=[];
+  for(const b of (boxes||[]).slice(0,4)){
+    if(!Array.isArray(b)||b.length!==4) continue;
+    let [y0,x0,y1,x1]=b.map(v=>Math.max(0,Math.min(1000,+v||0)));
+    if(y1-y0<40||x1-x0<40||(y1-y0)*(x1-x0)>600000) continue;   // too small, or basically the whole page
+    const pad=6; y0=Math.max(0,y0-pad); x0=Math.max(0,x0-pad); y1=Math.min(1000,y1+pad); x1=Math.min(1000,x1+pad);
+    try{
+      const sx=x0/1000*W, sy=y0/1000*H, sw=(x1-x0)/1000*W, sh=(y1-y0)/1000*H;
+      const k=Math.min(1,900/sw); const bmp=await createImageBitmap(blob,sx,sy,sw,sh,{resizeWidth:Math.round(sw*k),resizeHeight:Math.round(sh*k)});
+      const cv=document.createElement('canvas'); cv.width=bmp.width; cv.height=bmp.height; cv.getContext('2d').drawImage(bmp,0,0); bmp.close&&bmp.close();
+      out.push({src:cv.toDataURL('image/jpeg',0.72),w:cv.width,h:cv.height,cap:''});
+    }catch(e){ console.warn('crop failed',e); }
+  }
+  return out;
+}
+function mkAIArticle(a, pg, ed, src, paper, bbox, rects){
+  const paras=cleanParas(a.paragraphs);
+  const P=paras.map(x=>x.startsWith('## ')?{k:'sub',t:x.slice(3).trim()}:{k:'p',t:x});
+  return {id:newId(pg.p), page:pg.p, src, region:'', paper:paper||ed.title, ai:true,
+    title:String(a.title||'').replace(/\s+/g,' ').trim(), deck:String(a.deck||'').trim(), byline:String(a.byline||'').trim(),
+    notes:a.note?[String(a.note).trim()]:[], paras:P, words:aiWords(paras.join(' ')).length, bbox, rects:rects||(bbox?[[bbox.x0,bbox.y0,bbox.x1,bbox.y1]]:[]), images:[]};
+}
+
+/* ---------- page rendering ---------- */
+const PDFS={};   // id -> pdfjs document (this session)
+const pdfOpts=data=>({data, wasmUrl:abs('lib/wasm/'), standardFontDataUrl:abs('lib/standard_fonts/'), cMapUrl:abs('lib/cmaps/'), cMapPacked:true, useWasm:true});
+async function pdfLib(){ if(!window.pdfjsLib){ window.pdfjsLib=await import(abs('lib/pdf.min.mjs')); pdfjsLib.GlobalWorkerOptions.workerSrc=abs('lib/pdf.worker.min.mjs'); } return pdfjsLib; }
+async function openPdf(ed){
+  if(PDFS[ed.id]) return PDFS[ed.id];
+  const blob=await IDB.getPdf(ed.id); if(!blob) return null;
+  await pdfLib(); return PDFS[ed.id]=await pdfjsLib.getDocument(pdfOpts(await blob.arrayBuffer())).promise;
+}
+// render a page so its long side is ~maxSide px; returns {blob,W,H,thumb}
+async function renderPage(pdf, i, maxSide, wantThumb){
+  const page=await pdf.getPage(i); const vp1=page.getViewport({scale:1});
+  const k=Math.min(4, maxSide/Math.max(vp1.width,vp1.height));
+  const vp=page.getViewport({scale:k}); const cv=document.createElement('canvas'); cv.width=Math.round(vp.width); cv.height=Math.round(vp.height);
+  const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
+  await page.render({canvasContext:ctx,viewport:vp}).promise;
+  const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',0.86));
+  let thumb=null; if(wantThumb){ const sm=document.createElement('canvas'); const ss=Math.min(1,1400/cv.width); sm.width=Math.round(cv.width*ss); sm.height=Math.round(cv.height*ss); sm.getContext('2d').drawImage(cv,0,0,sm.width,sm.height); thumb=sm.toDataURL('image/jpeg',0.62); sm.width=sm.height=0; }
+  const W=cv.width, H=cv.height; cv.width=cv.height=0;
+  return {blob,W,H,thumb,k,w:vp1.width,h:vp1.height};
+}
+let TW=null;
+async function tessWorker(onProg){
+  if(TW) { TW.onProg=onProg; return TW; }
+  await loadScript(LIBS.tess);
+  const w=await Tesseract.createWorker('eng',1,{workerBlobURL:true,
+    workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',
+    logger:m=>{ if(m.status==='recognizing text'&&TW&&TW.onProg) TW.onProg(m.progress); }});
+  await w.setParameters({tessedit_pageseg_mode:'3', preserve_interword_spaces:'0'});
+  TW=w; TW.onProg=onProg; return TW;
+}
+async function tessPage(pdf, i, onProg){
+  const w=await tessWorker(onProg);
+  const page=await pdf.getPage(i); const vp1=page.getViewport({scale:1});
+  const k=Math.min(3.0, 3800/Math.max(vp1.width,vp1.height));
+  const vp=page.getViewport({scale:k}); const cv=document.createElement('canvas'); cv.width=vp.width; cv.height=vp.height;
+  const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
+  await page.render({canvasContext:ctx,viewport:vp}).promise;
+  const {data}=await w.recognize(cv,{},{blocks:true,text:false});
+  const sm=document.createElement('canvas'); const ss=Math.min(1,1400/cv.width); sm.width=cv.width*ss; sm.height=cv.height*ss; sm.getContext('2d').drawImage(cv,0,0,sm.width,sm.height);
+  const thumb=sm.toDataURL('image/jpeg',0.62); cv.width=cv.height=sm.width=sm.height=0;
+  return {lines:ocrLines(data,k), thumb, w:vp1.width, h:vp1.height};
+}
+
+/* ---------- per-page jobs ---------- */
+function setPageArticles(ed, p, arts){ ed.articles=ed.articles.filter(a=>a.page!==p).concat(arts).sort((a,b)=>a.page-b.page||(a.order??0)-(b.order??0)); }
+function edWords(ed){ const s=new Set(); for(const pg of ed.pages) for(const l of pg.lines||[]) (String(l[4]).toLowerCase().match(/[a-z]+/g)||[]).forEach(w=>s.add(w)); return s; }
+function linesObj(pg){ return (pg.lines||[]).map(l=>({x0:l[0],y0:l[1],x1:l[2],y1:l[3],t:l[4],s:l[3]-l[1],b:0})); }
+
+async function aiScanPage(ed, pdf, pg, say){
+  const r=await renderPage(pdf, pg.p, 3200, !pg.img);
+  pg.w=r.w; pg.h=r.h; if(r.thumb) pg.img=r.thumb;
+  say('Gemini is reading the scan');
+  const ans=await AI.ask([{inline_data:{mime_type:'image/jpeg',data:await blobB64(r.blob)}},{text:SCAN_PROMPT}], (s,why)=>say(`${why} ${s}s`));
+  if(!ans) return false;
+  const out=parseAI(ans.text); if(!out||!Array.isArray(out.articles)) return false;
+  const paper=String(out.paper||'').trim(); if(paper) pg.paper=paper;
+  const arts=[];
+  for(const [k,a] of out.articles.entries()){
+    const paras=cleanParas(a.paragraphs); if(!a.title||aiWords(paras.join(' ')).length<40) continue;
+    const bb=boxToPage(a.box,pg);
+    const art=mkAIArticle(a,pg,ed,'scan',paper,bb); art.order=k;
+    art.images=await cropPhotos(r.blob,r.W,r.H,a.photos);
+    arts.push(art);
+  }
+  if(!arts.length&&out.articles.length) return false;
+  setPageArticles(ed,pg.p,arts); pg.ai='done'; pg.pending=false; pg.model=ans.model;
+  if(out.partial) pg.ai='partial';
+  return true;
+}
+async function aiTextPage(ed, pdf, pg, say){
+  const words=edWords(ed);
+  const seg=Segment.segmentPage({w:pg.w,h:pg.h,src:'text',lines:linesObj(pg),imgs:[]},{},w=>words.has(w));
+  const blocks=(seg.blocks||[]).filter(b=>(b.text||'').trim()); if(!blocks.length){ pg.ai='skip'; return true; }
+  blocks.forEach((b,i)=>b.id=i+1);
+  const listing=blocks.map(b=>`[${b.id}] (${b.kind}, x=${b.x0|0}-${b.x1|0}, y=${b.y0|0}-${b.y1|0})\n${b.text.trim()}`).join('\n');
+  const r=await renderPage(pdf, pg.p, 2400, false);
+  say('Gemini is proofreading');
+  const ans=await AI.ask([{inline_data:{mime_type:'image/jpeg',data:await blobB64(r.blob)}},{text:TEXT_PROMPT+listing}], (s,why)=>say(`${why} ${s}s`));
+  if(!ans) return false;
+  const out=parseAI(ans.text); if(!out||!Array.isArray(out.articles)) return false;
+  const paper=String(out.paper||'').trim(); if(paper) pg.paper=paper;
+  const byid=new Map(blocks.map(b=>[b.id,b])); const pool=new Set(blocks.flatMap(b=>aiWords(b.text)));
+  const good=[], rej=new Set();
+  for(const [k,a] of out.articles.entries()){
+    const ids=(a.blocks||[]).map(Number).filter(i=>byid.has(i)); const paras=cleanParas(a.paragraphs);
+    if(!ids.length||!paras.length||!a.title) continue;
+    const v=verifyAI(paras, ids.map(i=>byid.get(i).text).join('\n'), pool);
+    if(!v.ok){ console.info(`p${pg.p}: AI article rejected "${String(a.title).slice(0,40)}" ${(v.share*100|0)}% ${v.ratio.toFixed(2)}`); ids.forEach(i=>rej.add(i)); continue; }
+    const rects=ids.map(i=>{const b=byid.get(i); return [b.x0,b.y0,b.x1,b.y1];});
+    const bb={x0:Math.min(...rects.map(q=>q[0])),y0:Math.min(...rects.map(q=>q[1])),x1:Math.max(...rects.map(q=>q[2])),y1:Math.max(...rects.map(q=>q[3]))};
+    const art=mkAIArticle(a,pg,ed,'text',paper,bb,rects); art.order=k;
+    art.images=await cropPhotos(r.blob,r.W,r.H,a.photos);
+    good.push(art);
+  }
+  // keep the earlier (non-AI) article wherever the AI missed something or was rejected
+  const overlaps=(A,B)=>{ const ix=Math.min(A.x1,B.x1)-Math.max(A.x0,B.x0), iy=Math.min(A.y1,B.y1)-Math.max(A.y0,B.y0); return ix>0&&iy>0&&ix*iy>0.35*Math.max(1,(A.x1-A.x0)*(A.y1-A.y0)); };
+  const rejR=[...rej].map(i=>{const b=byid.get(i); return [b.x0,b.y0,b.x1,b.y1];});
+  const hitsRej=d=>(d.rects||[]).filter(q=>rejR.some(z=>Math.min(q[2],z[2])-Math.max(q[0],z[0])>0&&Math.min(q[3],z[3])-Math.max(q[1],z[1])>0)).length;
+  const old=ed.articles.filter(a=>a.page===pg.p&&!a.ai);
+  for(const d of old){
+    if(!(rejR.length&&hitsRej(d)>=Math.max(1,(d.rects||[]).length/3|0)) && d.bbox && good.some(g=>overlaps(d.bbox,g.bbox))) continue;
+    d.order=100+good.length; if(paper) d.paper=paper; good.push(d);
+  }
+  setPageArticles(ed,pg.p,good); pg.ai='done'; pg.model=ans.model;
+  return true;
+}
+async function tessScanPage(ed, pdf, pg, say){
+  say('Loading on-phone OCR (first time ~10 MB)');
+  const r=await tessPage(pdf, pg.p, p=>say(`On-phone OCR ${Math.round(p*100)}%`, p));
+  pg.w=r.w; pg.h=r.h; pg.img=pg.img||r.thumb; pg.lines=r.lines.map(l=>[l.x0,l.y0,l.x1,l.y1,l.t]); pg.pending=false;
+  const words=edWords(ed);
+  const seg=Segment.segmentPage({w:pg.w,h:pg.h,src:'ocr',lines:r.lines,imgs:[]},{},w=>words.has(w));
+  setPageArticles(ed,pg.p,finishArticles(seg.articles,pg.p,ed,'scan',words,pg.paper));
+  if(pg.ai!=='done') pg.ai='todo';
+}
+
+/* ---------- edition runner (resumable) ---------- */
+function edMeta(name){
+  const base=name.replace(/\.pdf$/i,'');
+  const m=base.match(/(\d{1,2})\s*[-_. ]+\s*(\d{1,2})(?:\s*[-_. ]+\s*(\d{2,4}))?(?!\d)/); const now=new Date(); let d=null;
+  if(m&&+m[2]>=1&&+m[2]<=12&&+m[1]>=1&&+m[1]<=31){ const y=m[3]?(+m[3]<100?2000+ +m[3]:+m[3]):now.getFullYear(); d=new Date(y,+m[2]-1,+m[1],12); if(!m[3]&&d-now>3*864e5) d.setFullYear(y-1); }
+  d=d||now;
+  return {title:'Editorials · '+d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}), date:d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'})};
+}
+const RUNNING=new Set();
+function workLeft(ed){
+  const ai=AI.on();
+  return ed.pages.filter(pg=> pg.pending || (ai&&pg.ai==='todo') || (ai&&pg.ai==='partial')).length;
+}
+async function runEdition(ed){
+  if(RUNNING.has(ed.id)) return; RUNNING.add(ed.id);
+  keepAwake(true);
+  const st=ed.status;
+  try{
+    const pdf=PDFS[ed.id]||await openPdf(ed);
+    if(!pdf){ st.running=false; st.msg='The PDF is no longer on this phone — add it again to finish the remaining pages'; tick(ed); return; }
+    const jobs=()=>{
+      const ai=AI.on();
+      const scans=ed.pages.filter(p=>p.src==='scan'&&(p.pending||(ai&&(p.ai==='todo'||p.ai==='partial'))));
+      const texts=ai?ed.pages.filter(p=>p.src==='text'&&p.ai==='todo'):[];
+      return scans.concat(texts);
+    };
+    st.total=st.done+jobs().length; st.running=true; tick(ed);
+    const busy=new Set();
+    const worker=async()=>{
+      for(;;){
+        const list=jobs(); const pg=list.find(p=>!busy.has(p.p)); if(!pg) return;
+        busy.add(pg.p); st.total=st.done+list.length;
+        try{
+          const label=(pg.src==='scan'?'Scanned page ':'Page ')+pg.p;
+          st.cur=pg.p;
+          const say=(m,p)=>{ st.msg=`${label}: ${m}`; p==null?tick(ed):tickLite(ed,p); };
+          let ok=false; const wasPartial=pg.ai==='partial';
+          if(AI.on()){
+            try{ ok = pg.src==='scan' ? await aiScanPage(ed,pdf,pg,say) : await aiTextPage(ed,pdf,pg,say); }catch(e){ console.warn(e); }
+            if(!ok&&AI.dead==='key') toast('Gemini key not accepted — check it in ⤓');
+            if(!ok&&AI.on()) pg.aiFails=(pg.aiFails||0)+1;          // a real failure on this page (not quota/key)
+          }
+          if(ok&&pg.ai==='partial'&&wasPartial) pg.ai='done';        // retried once already; keep what we have
+          if(!ok&&pg.pending){ try{ await tessScanPage(ed,pdf,pg,say); }catch(e){ console.warn(e); pg.pending=false; pg.ocrFailed=true; if(!pg.img){ try{ pg.img=(await renderPage(pdf,pg.p,1400,true)).thumb; }catch(_){} } } }
+          if(!ok&&wasPartial) pg.ai='done';
+          if(!ok&&(pg.aiFails||0)>=2) pg.ai= pg.src==='text'?'skip':'failed';
+          st.done++; st.msg=`${label} ${ok?'ready':(pg.src==='text'?'kept as is':'read with on-phone OCR')}`; tick(ed); await saveEd(ed);
+          await sleep(30);
+
+        }finally{ busy.delete(pg.p); }
+      }
+    };
+    await Promise.all([worker(), sleep(1500).then(()=>AI.on()?worker():null)]);
+    st.running=false;
+    const left=ed.pages.filter(p=>p.ai==='todo').length;
+    st.msg= AI.dead==='quota'||store.get('quotaDay','')===today() ? `Done · Gemini's free quota ran out for today — ${left} page(s) used on-phone OCR; tap “Improve with AI” tomorrow`
+          : AI.dead==='key' ? 'Done · Gemini key was not accepted — scanned pages used on-phone OCR'
+          : !AI.key()&&left ? 'Done · add a free Gemini key (⤓) for much better scanned pages' : 'Done';
+    tick(ed); await saveEd(ed); toast('Edition ready ✓');
+  }catch(err){
+    console.error(err); st.running=false; st.msg='Stopped: '+err.message+' — tap Resume'; tick(ed); saveEd(ed);
+  }finally{ RUNNING.delete(ed.id); if(![...RUNNING].length) keepAwake(false); }
+}
 async function importPdf(file){
-  const ed={id:'imp-'+Date.now(), title:file.name.replace(/\.pdf$/i,'').replace(/[_-]+/g,' '), date:new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'}), pages:[], articles:[], cloud:false, status:{running:true,done:0,total:1,msg:'Loading PDF engine…'}};
-  S.editions.push(ed); selectEdition(ed.id);
+  const dup=S.editions.find(e=>!e.cloud&&e.name===file.name&&e.size===file.size);
+  if(dup){ selectEdition(dup.id); toast('Already added — opening it'); if(workLeft(dup)) runEdition(dup); return; }
+  const meta=edMeta(file.name||'Editorial.pdf');
+  const ed={id:'imp-'+Date.now(), title:meta.title, date:meta.date, name:file.name, size:file.size, pages:[], articles:[], cloud:false, status:{running:true,done:0,total:1,msg:'Opening PDF…'}};
+  S.editions.unshift(ed); selectEdition(ed.id);
   keepAwake(true);
   try{
-    if(!window.pdfjsLib){ window.pdfjsLib=await import(abs('lib/pdf.min.mjs')); pdfjsLib.GlobalWorkerOptions.workerSrc=abs('lib/pdf.worker.min.mjs'); }
+    await pdfLib();
     const buf=await file.arrayBuffer();
-    const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+    const pdf=PDFS[ed.id]=await pdfjsLib.getDocument(pdfOpts(buf.slice(0))).promise;
+    IDB.putPdf(ed.id, new Blob([buf],{type:'application/pdf'})).then(async ok=>{ if(!ok) return; const keep=S.editions.filter(e=>!e.cloud).slice(0,4).map(e=>e.id); for(const k of await IDB.pdfKeys()) if(!keep.includes(k)) IDB.delPdf(k); });
     ed.status.total=pdf.numPages; ed.status.msg='Reading text pages…'; tick(ed);
-    const scans=[]; const words=new Set();
-    const thumb=async (page,vp1)=>{ const sc=Math.min(1.6,1400/vp1.width); const vp=page.getViewport({scale:sc}); const cv=document.createElement('canvas'); cv.width=vp.width; cv.height=vp.height; await page.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise; return cv.toDataURL('image/jpeg',0.6); };
-    // pass 1: text pages first (fast)
-    const tpages=[];
+    const words=new Set(); const tpages=[];
     for(let i=1;i<=pdf.numPages;i++){
       const page=await pdf.getPage(i); const vp=page.getViewport({scale:1});
       const tc=await page.getTextContent();
       const n=tc.items.reduce((s,it)=>s+(it.str.match(/\S+/g)||[]).filter(w=>/^[\x20-\x7e‘’“”—–₹€£]*[A-Za-z]{2,}[\x20-\x7e‘’“”—–₹€£]*$/.test(w)).length,0);
-      if(n>150){ const lines=textLines(tc.items,vp); lines.forEach(l=>l.t.toLowerCase().match(/[a-z]+/g)?.forEach(w=>words.add(w))); tpages.push({i,page,vp,lines}); }
-      else scans.push(i);
+      if(n>150){ const lines=textLines(tc.items,vp); lines.forEach(l=>(l.t.toLowerCase().match(/[a-z]+/g)||[]).forEach(w=>words.add(w))); tpages.push({i,page,vp,lines}); }
+      else ed.pages.push({p:i,w:vp.width,h:vp.height,src:'scan',pending:true,lines:[],ai:'todo'});
     }
     for(const tp of tpages){
-      const pg={p:tp.i,w:tp.vp.width,h:tp.vp.height,src:'text',lines:tp.lines.map(l=>[l.x0,l.y0,l.x1,l.y1,l.t]),img:await thumb(tp.page,tp.vp)};
+      const thumb=await renderPage(pdf,tp.i,1400,true);
+      const pg={p:tp.i,w:tp.vp.width,h:tp.vp.height,src:'text',lines:tp.lines.map(l=>[l.x0,l.y0,l.x1,l.y1,l.t]),img:thumb.thumb,ai:'todo'};
       ed.pages.push(pg);
       const r=Segment.segmentPage({w:pg.w,h:pg.h,src:'text',lines:tp.lines,imgs:[]},{},w=>words.has(w));
-      ed.articles.push(...finishArticles(r.articles,tp.i,ed,'text',words));
+      setPageArticles(ed,tp.i,finishArticles(r.articles,tp.i,ed,'text',words));
       ed.status.done++; ed.status.msg=`Text page ${tp.i} ready`; tick(ed);
     }
-    for(const i of scans){ ed.pages.push({p:i,w:0,h:0,src:'scan',pending:true,lines:[]}); }
-    ed.pages.sort((a,b)=>a.p-b.p); tick(ed); IDB.put(serialEd(ed));
-    // pass 2: scanned pages via OCR, appended progressively
-    if(scans.length){
-      ed.status.msg='Loading OCR engine (first time ~10 MB)…'; tick(ed);
-      let worker=null;
-      try{
-        await loadScript(LIBS.tess);
-        worker=await Tesseract.createWorker('eng',1,{workerBlobURL:true,
-          workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',
-          logger:m=>{ if(m.status==='recognizing text'){ ed.status.msg=`OCR page ${ed.status.cur} · ${Math.round(m.progress*100)}%`; tickLite(ed, m.progress); } }});
-        await worker.setParameters({tessedit_pageseg_mode:'3', preserve_interword_spaces:'0'});
-      }catch(e){
-        console.warn(e); worker=null;
-        for(const i of scans){ const page=await pdf.getPage(i); const vp1=page.getViewport({scale:1}); const pg=ed.pages.find(x=>x.p===i); pg.w=vp1.width; pg.h=vp1.height; pg.pending=false; pg.img=await thumb(page,vp1); pg.ocrFailed=true; ed.status.done++; tick(ed); }
-        ed.status.msg='OCR engine could not load here — scanned pages are kept as images (open them in Pages · Lens)';
-        throw new Error('OCR engine unavailable; text pages imported, scanned pages saved as images');
-      }
-      for(const i of scans){
-        ed.status.cur=i;
-        const page=await pdf.getPage(i); const vp1=page.getViewport({scale:1});
-        const k=Math.min(3.0, 3800/Math.max(vp1.width,vp1.height));
-        const vp=page.getViewport({scale:k}); const cv=document.createElement('canvas'); cv.width=vp.width; cv.height=vp.height;
-        const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
-        await page.render({canvasContext:ctx,viewport:vp}).promise;
-        const {data}=await worker.recognize(cv,{},{blocks:true,text:false});
-        const lines=ocrLines(data,k);
-        const pg=ed.pages.find(x=>x.p===i); pg.w=vp1.width; pg.h=vp1.height; pg.pending=false; pg.lines=lines.map(l=>[l.x0,l.y0,l.x1,l.y1,l.t]);
-        const sm=document.createElement('canvas'); const ss=Math.min(1,1400/cv.width); sm.width=cv.width*ss; sm.height=cv.height*ss; sm.getContext('2d').drawImage(cv,0,0,sm.width,sm.height); pg.img=sm.toDataURL('image/jpeg',0.6);
-        const r=Segment.segmentPage({w:pg.w,h:pg.h,src:'ocr',lines,imgs:[]},{},w=>words.has(w));
-        ed.articles.push(...finishArticles(r.articles,i,ed,'scan',words));
-        ed.articles.sort((a,b)=>a.page-b.page);
-        ed.status.done++; ed.status.msg=`Scanned page ${i} added`; tick(ed); IDB.put(serialEd(ed));
-        await new Promise(r=>setTimeout(r,30));
-      }
-      await worker.terminate();
-    }
-    ed.status.running=false; ed.status.msg='Done'; tick(ed); IDB.put(serialEd(ed)); toast('Import finished ✓');
+    ed.pages.sort((a,b)=>a.p-b.p);
+    for(const pg of ed.pages) if(pg.pending&&!pg.img){ try{ pg.img=(await renderPage(pdf,pg.p,1400,true)).thumb; }catch(e){} }
+    ed.status.done=0; tick(ed); await saveEd(ed);
+    if(!AI.key()) toast('Tip: add your free Gemini key (⤓) — scanned pages come out far better');
   }catch(err){
-    console.error(err); ed.status.running=false; ed.status.msg='Stopped: '+err.message; tick(ed); IDB.put(serialEd(ed)); toast(err.message);
-  }finally{ keepAwake(false); }
+    console.error(err); ed.status.running=false; ed.status.msg='Could not open this PDF: '+err.message; tick(ed); saveEd(ed); keepAwake(false); return;
+  }
+  runEdition(ed);
+}
+// Lens on an AI-read scan: make the image selectable on demand with on-phone OCR
+async function ensureLensLines(ed, pg, hint){
+  if(ed.cloud||!pg||pg.src!=='scan'||(pg.lines&&pg.lines.length)||pg.lensBusy) return false;
+  const pdf=await openPdf(ed); if(!pdf) return false;
+  pg.lensBusy=true;
+  try{
+    hint('Making this scan selectable (on-phone OCR)…');
+    const r=await tessPage(pdf,pg.p,p=>hint(`Making this scan selectable… ${Math.round(p*100)}%`));
+    pg.lines=r.lines.map(l=>[l.x0,l.y0,l.x1,l.y1,l.t]); await saveEd(ed); return true;
+  }catch(e){ hint('Could not load the OCR engine — use “Copy all text” from the article instead'); return false; }
+  finally{ pg.lensBusy=false; }
 }
 function tick(ed){ if(S.cur===ed){ setStatus(); if($('#reader').classList.contains('hidden')) renderLib(); } }
 function tickLite(ed,p){ if(S.cur===ed){ const st=ed.status; $('#statusBar').style.width=((st.done+p)/Math.max(1,st.total)*100).toFixed(1)+'%'; $('#statusTxt').innerHTML=`<b>${esc(ed.title)}</b> — ${esc(st.msg)}<br>${st.done}/${st.total} pages · ${ed.articles.length} articles ready · keep this tab open`; } }
@@ -882,6 +1259,12 @@ $('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip'); if(!
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b) return; S.tab=b.dataset.t; $('#tabs').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); $('.search').classList.toggle('hidden',S.tab==='pages'); renderLib();});
 $('#lib').addEventListener('click',e=>{const c=e.target.closest('.card'); if(c) return openArticle(c.dataset.id); const p=e.target.closest('.pcard'); if(p){ const pg=S.cur.pages.find(x=>x.p===+p.dataset.p); if(pg&&pg.pending) return toast('Still scanning this page…'); location.hash='lens-'+p.dataset.p;} });
 let qT; $('#q').addEventListener('input',e=>{clearTimeout(qT); qT=setTimeout(()=>{S.q=e.target.value; renderLib();},150);});
+$('#status').addEventListener('click',async e=>{
+  const x=e.target.closest('[data-x]'); if(!x) return; e.preventDefault(); const ed=S.cur; if(!ed||ed.cloud) return;
+  if(x.dataset.x==='resume') runEdition(ed);
+  if(x.dataset.x==='improve'){ store.set('quotaDay',''); AI.reset(); ed.pages.forEach(p=>{ if(p.ai==='failed'||p.ai==='partial'){ p.ai='todo'; p.aiFails=0; } }); runEdition(ed); }
+  if(x.dataset.x==='del'){ if(!confirm('Delete “'+ed.title+'” from this phone?')) return; await IDB.del(ed.id); delete PDFS[ed.id]; S.editions=S.editions.filter(z=>z!==ed); selectEdition((S.editions[0]||{}).id); }
+});
 $('#btnSettings').onclick=settingsSheet; $('#rSettings').onclick=settingsSheet;
 $('#btnImport').onclick=()=>{ if(S.pending&&S.pending.err){ S.pending=null; setStatus(); } addSheet(); };
 $('#file').onchange=e=>{const f=e.target.files[0]; e.target.value=''; if(!f) return; if(e.target.dataset.mode==='cloud') cloudUpload(f); else importPdf(f);};
@@ -925,11 +1308,24 @@ document.addEventListener('keydown',e=>{
   applyPrefs();
   setStatus();
   await loadIndex();
-  for(const e of await IDB.all()){ e.cloud=false; e.status=e.status||{}; e.status.running=false; S.editions.push(e); }
+  if(S.pending&&S.pending.err){ S.pending=null; store.set('pending',null); }
+  const locals=(await IDB.all()).sort((a,b)=>b.id.localeCompare(a.id));
+  for(const e of locals){ e.cloud=false; e.status=e.status||{}; e.status.running=false; e.status.done=e.status.done||0; }
+  S.editions=locals.concat(S.editions.filter(e=>e.cloud));
   const want=store.get('ed',null);
   await selectEdition(S.editions.some(e=>e.id===want)?want:(S.editions[0]||{}).id);
   route();
   if(S.pending) poll();
+  // a PDF shared to Lekh (Telegram → Share → Lekh) waits in the service-worker cache
+  if(/[?&]shared=1/.test(location.search)||'caches' in window){
+    try{ const c=await caches.open('lekh-share'); const r=await c.match('shared.pdf');
+      if(r){ await c.delete('shared.pdf'); const b=await r.blob(); const name=decodeURIComponent(r.headers.get('x-name')||'Editorial.pdf'); importPdf(new File([b],/\.pdf$/i.test(name)?name:name+'.pdf',{type:'application/pdf'})); }
+      else if(/[?&]shared=1/.test(location.search)) toast('Nothing was received — try sharing the PDF again');
+    }catch(e){ console.warn(e); }
+    if(/[?&]shared=1/.test(location.search)) history.replaceState(null,'',location.pathname+location.hash);
+  }
+  // pick up an edition that was interrupted (phone locked, app closed)
+  for(const e of S.editions) if(!e.cloud&&!RUNNING.has(e.id)&&(e.pages.some(p=>p.pending)||(e.status.msg==='Paused'&&workLeft(e)))){ runEdition(e); break; }
   document.addEventListener('visibilitychange',()=>{ if(!document.hidden) poll(); });
   if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
