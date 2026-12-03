@@ -74,29 +74,42 @@ class Provider:
         if self.kind == 'anthropic' and not self.akey: self.kind = 'gemini' if self.gkey else ''
         self.model = None
         self.dead = False
-        if self.kind == 'gemini': self.model = os.environ.get('GEMINI_MODEL') or self._pick_gemini()
+        self.models = []
+        if self.kind == 'gemini':
+            self.models = [os.environ['GEMINI_MODEL']] if os.environ.get('GEMINI_MODEL') else self._gemini_models()
+            self.model = self.models[0] if self.models else None
         if self.kind == 'anthropic': self.model = os.environ.get('ANTHROPIC_MODEL') or 'claude-sonnet-5-5'
-        if self.kind: log('provider', self.kind, self.model)
+        if self.kind: log('provider', self.kind, self.model, ('fallbacks: ' + ', '.join(self.models[1:4])) if len(self.models) > 1 else '')
 
     @property
     def on(self): return bool(self.kind and self.model and not self.dead)
 
-    def _pick_gemini(self):
+    def _gemini_models(self):
+        """Newest Flash models first, then Flash-Lite. Each model has its own free daily quota,
+        so when one runs out the next one takes over."""
+        names = []
         try:
-            names = []
-            url = f'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key={self.gkey}'
+            url = f'https://generativelanguage.googleapis.com/v1beta/models?pageSize=300&key={self.gkey}'
             for m in _get(url).get('models', []):
                 n = m['name'].split('/')[-1]
                 if 'generateContent' not in m.get('supportedGenerationMethods', []): continue
                 if not re.match(r'gemini-\d', n) or 'flash' not in n: continue
-                if re.search(r'lite|tts|image|live|audio|embedding|exp|preview|thinking|\d{3,}$', n): continue
+                if re.search(r'tts|image|live|audio|embedding|exp|preview|thinking|transcribe|translate|\d{3,}$', n): continue
                 names.append(n)
-            def ver(n):
-                m = re.match(r'gemini-(\d+)(?:\.(\d+))?', n); return (int(m.group(1)), int(m.group(2) or 0), -len(n))
-            if names: return sorted(names, key=ver)[-1]
         except Exception as e:
             log('model list failed:', e)
-        return 'gemini-2.5-flash'
+        def ver(n):
+            m = re.match(r'gemini-(\d+)(?:\.(\d+))?', n)
+            return ('lite' not in n, int(m.group(1)), int(m.group(2) or 0), -len(n))
+        names = sorted(set(names), key=ver, reverse=True)
+        return names or ['gemini-flash-latest', 'gemini-flash-lite-latest']
+
+    def _next_model(self, why):
+        if self.kind == 'gemini' and self.model in self.models and self.models.index(self.model) + 1 < len(self.models):
+            self.model = self.models[self.models.index(self.model) + 1]
+            log(f'{why} — switching to {self.model}'); return True
+        log(f'{why} — no AI for the rest of this edition (normal processing continues)')
+        self.dead = True; return False
 
     def ask(self, prompt, jpeg_b64):
         for attempt in range(6):
@@ -119,16 +132,22 @@ class Provider:
                     STATS['in'] += r.get('usage', {}).get('input_tokens', 0); STATS['out'] += r.get('usage', {}).get('output_tokens', 0)
                     return ''.join(c.get('text', '') for c in r.get('content', []) if c.get('type') == 'text')
             except urllib.error.HTTPError as e:
-                msg = e.read().decode(errors='ignore')[:300]
-                log(f'HTTP {e.code}: {msg}')
+                msg = e.read().decode(errors='ignore')[:400]
+                log(f'HTTP {e.code} ({self.model}): {msg[:200]}')
                 if e.code == 400 and 'maxOutputTokens' in msg and self.kind == 'gemini':
                     self.max_out = 8192; continue
-                if e.code in (400, 401, 403, 404):
-                    if e.code == 404 and self.kind == 'gemini' and self.model != 'gemini-2.5-flash':
-                        self.model = 'gemini-2.5-flash'; continue
-                    if e.code in (401, 403): self.dead = True
+                if e.code == 429:
+                    if re.search(r'per ?day|PerDay|daily|RESOURCE_EXHAUSTED.*free_tier_requests|quota', msg, re.I) and not re.search(r'per ?minute|PerMinute', msg, re.I):
+                        if self._next_model('daily free quota used up'): continue
+                        return None
+                    time.sleep(35 if attempt < 3 else 70); continue          # per-minute limit: wait it out
+                if e.code in (404,) or (e.code == 400 and 'not found' in msg.lower()):
+                    if self._next_model('model not available'): continue
                     return None
-                time.sleep(min(90, 10 * 2 ** attempt))   # 429 / 5xx: back off
+                if e.code in (401, 403):
+                    log('API key rejected — check the GEMINI_API_KEY / ANTHROPIC_API_KEY secret'); self.dead = True; return None
+                if e.code == 400: return None
+                time.sleep(min(60, 10 * 2 ** attempt))   # 5xx: back off
             except Exception as e:
                 log('request failed:', e); time.sleep(10 * (attempt + 1))
         return None
