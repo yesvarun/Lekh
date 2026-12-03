@@ -462,7 +462,7 @@ function lensStep(dir){
 }
 
 /* ================= cloud editions (GitHub data branch) ================= */
-const CFG=Object.assign({owner:'yesvarun',repo:'lekh',branch:'data'},window.LEKH||{});
+const CFG=Object.assign({owner:'yesvarun',repo:'Lekh',branch:'data'},window.LEKH||{});
 const RAW=`https://raw.githubusercontent.com/${CFG.owner}/${CFG.repo}/${CFG.branch}/editions/`;
 const API=`https://api.github.com/repos/${CFG.owner}/${CFG.repo}`;
 const ghToken=()=>store.get('ghtoken','');

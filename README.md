@@ -4,7 +4,7 @@ Feed it the day's **All English Editorials** PDF from your phone. It turns every
 into clean, proofread articles with their pictures, and keeps a Lens view of the original page with
 copyable text. Long-press any word to look it up in **Kosh** and save it with its sentence.
 
-Live app: **https://yesvarun.github.io/lekh/**
+Live app: **https://yesvarun.github.io/Lekh/**
 
 ## One-time setup (phone)
 
@@ -13,7 +13,7 @@ Live app: **https://yesvarun.github.io/lekh/**
    *Read and write permissions* → Save.
 3. **Token for the app:** github.com → Settings → Developer settings → Personal access tokens →
    **Fine-grained tokens** → Generate new token
-   - Repository access: *Only select repositories* → `yesvarun/lekh`
+   - Repository access: *Only select repositories* → `yesvarun/Lekh`
    - Permissions: **Contents: Read and write**, **Actions: Read and write**
    - Copy the token → open Lekh → ⤓ button → *GitHub connection* → paste → Save token.
      (It is stored only on that phone.)
