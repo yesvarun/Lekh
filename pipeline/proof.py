@@ -195,12 +195,30 @@ def spaced_fix(t):
     return t
 
 
+def _wordlike(tok):
+    core = re.sub(r"^[^A-Za-z0-9₹$]+|[^A-Za-z0-9%]+$", "", tok)
+    if not core: return False
+    if re.fullmatch(r"[0-9₹$][0-9.,%]*", core): return True
+    parts = [re.sub(r"[’'].*$", "", x) for x in re.split(r"[-–—/]", core) if x]
+    if parts and all(isw(x) or re.fullmatch(r"\d+", x) for x in parts): return True
+    base = parts[0] if parts else core
+    if base.isupper() and 2 <= len(base) <= 6: return True            # acronyms: RBI, NBFCs, AI
+    return bool(re.fullmatch(r"[A-Z][a-z]{2,}", base))               # proper names
+
+
 def clean_title(t, ocr):
     t = spaced_fix(re.sub(r"\s+", " ", t).strip())
     t = re.sub(MASTHEAD, "", t).strip()
-    if ocr: t = clean(t, True)
+    if ocr:
+        t = clean(t, True)
+        toks = t.split()
+        while toks and not _wordlike(toks[0]): toks.pop(0)
+        while toks and (not _wordlike(toks[-1]) or (len(toks[-1]) == 1 and toks[-1] not in 'aAI')): toks.pop()
+        # drop masthead words fused in front ("THAROORTHINK", "EXPERTS EXPLAIN", "Opinion")
+        while toks and re.fullmatch(r"(?i)opinion|editorial|explained|experts|explain|oped|views|edit|page", toks[0]) and len(toks) > 2: toks.pop(0)
+        t = ' '.join(toks)
     t = titlefix(t)
-    return t.strip(' -—·|')
+    return t.strip(' -—·|;:,')
 
 
 def process(info):
@@ -239,7 +257,52 @@ def process(info):
             a['paper'] = info[p]['paper']; a['region'] = info[p]['region']; a['src'] = 'scan' if ocr else 'text'
             a['id'] = f"p{p}-{k}"
             out.append(a)
+    out = [a for a in _merge_continuations(out) if _quality(a)]
+    for a in out:
+        if _wordiness(a['title']) < 0.6:   # unreadable headline: fall back to the deck or opening words
+            a['title'] = (a['deck'] if a['deck'] and _wordiness(a['deck']) >= 0.75 and len(a['deck']) < 140 else
+                          ' '.join(a['paras'][0]['t'].split()[:10]).rstrip(',;:') + '…')
     out.sort(key=lambda a: (a['page'], a.get('order') if a.get('order') is not None else 50, -a['words']))
+    return out
+
+
+def _wordiness(t):
+    ws = re.findall(r"[A-Za-z’']+", t or '')
+    if not ws: return 0
+    ok = sum(1 for w in ws if isw(re.sub(r"[’'].*$", '', w)) or (w[:1].isupper() and len(w) > 2))
+    return ok / len(ws)
+
+
+def _quality(a):
+    txt = ' '.join(p['t'] for p in a['paras'])
+    ws = re.findall(r"[A-Za-z]+", txt)
+    if len(ws) < 80: return False
+    good = sum(1 for w in ws if isw(w) or w[:1].isupper())
+    return good / len(ws) >= 0.8
+
+
+def _merge_continuations(arts):
+    # An "article" that starts mid-sentence (lower-case opening) under a pull quote or a stray
+    # headline is the rest of a neighbouring article: append it to the article above/left of it.
+    out = []
+    for a in sorted(arts, key=lambda a: (a['page'], a['bbox']['y0'])):
+        first = a['paras'][0]['t'] if a['paras'] else ''
+        cont = bool(re.match(r"^[a-z]", first))
+        tw = len(a['title'].split())
+        quoteish = a['title'].rstrip().endswith(('.', '?', '”', '"')) and tw >= 7 and a['src'] == 'scan'
+        host = None
+        if (cont and a['words'] < 350) or (quoteish and a['words'] < 450):
+            b = a['bbox']
+            cands = [o for o in out if o['page'] == a['page'] and o['bbox']['y0'] <= b['y0'] + 5 and b['y0'] - o['bbox']['y1'] < 120 and
+                     min(o['bbox']['x1'], b['x1']) - max(o['bbox']['x0'], b['x0']) > -20]
+            if cands:
+                host = max(cands, key=lambda o: (min(o['bbox']['x1'], b['x1']) - max(o['bbox']['x0'], b['x0'])) - 0.2 * (b['y0'] - o['bbox']['y1']))
+        if host is not None:
+            host['paras'] += a['paras']; host['words'] += a['words']; host.setdefault('imgs', []).extend(a.get('imgs', []))
+            for k in ('x0', 'y0'): host['bbox'][k] = min(host['bbox'][k], a['bbox'][k])
+            for k in ('x1', 'y1'): host['bbox'][k] = max(host['bbox'][k], a['bbox'][k])
+        else:
+            out.append(a)
     return out
 
 

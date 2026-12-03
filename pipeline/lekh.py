@@ -303,9 +303,15 @@ def merge_regions(A, B, regions, V):
         ws = re.findall(r"[A-Za-z]+", l['t'])
         return l['c'] >= 60 and ws and sum(w.lower() in V for w in ws) >= 0.8 * len(ws)
     out = []; used = set()
+    sizes = sorted(l['s'] for l in A if l['c'] > 60) or [10]
+    med = sizes[len(sizes) // 2]
+    big = lambda l: l['s'] > 1.35 * med   # headlines/decks: page-wide OCR keeps their word order
     for rg in regions:
         a = [l for l in A if any(inr(l, r) for r in rg['rects'])]
-        b = [l for l in B if any(inr(l, r) for r in rg['rects'])]
+        b = [l for l in B if any(inr(l, r) for r in rg['rects']) and not big(l)]
+        for l in a:
+            if big(l) and id(l) not in used: used.add(id(l)); out.append(l)
+        a = [l for l in a if not big(l)]
         main, other = (a, b) if score(a) >= score(b) else (b, a)
         add = [l for l in other if good(l) and not any(overlap(l, m) for m in main)]
         for l in main + add:
