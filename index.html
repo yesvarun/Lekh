@@ -530,12 +530,32 @@ function editionIdFor(name){
   const iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   return {id:iso, date:d.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})};
 }
+function cleanToken(t){ return String(t||'').replace(/[\s"'`<>]/g,'').replace(/^(?:bearer|token)/i,''); }
+async function checkToken(t, el){
+  const say=(h,c)=>{ el.innerHTML=h; el.style.color=c||''; };
+  if(!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(t)){ say('That doesn\'t look like a GitHub token — it should start with <b>github_pat_</b> or <b>ghp_</b>. Copy it again with the copy button next to it on GitHub.','#c0392b'); return; }
+  say('Checking with GitHub…');
+  try{
+    const h={Authorization:'Bearer '+t,Accept:'application/vnd.github+json'};
+    const r=await fetch(API,{headers:h,cache:'no-store'});
+    if(r.status===401){ say('GitHub says this token is <b>invalid</b> (bad credentials). It was copied incompletely, deleted, or expired. Make a new one and use GitHub\'s copy button.','#c0392b'); return; }
+    if(r.status===404||r.status===403){ say(`This token can't see <b>${CFG.owner}/${CFG.repo}</b>. When creating it, choose <b>Only select repositories → ${CFG.repo}</b>.`,'#c0392b'); return; }
+    const j=await r.json();
+    const push=j.permissions?j.permissions.push:null;
+    const a=await fetch(API+'/actions/workflows',{headers:h,cache:'no-store'});
+    if(push===false){ say('Token works but is <b>read-only</b>. Set <b>Contents: Read and write</b> (fine-grained) or tick <b>repo</b> (classic).','#c0392b'); return; }
+    if(!a.ok){ say('Token works but has no <b>Actions</b> access. Add <b>Actions: Read and write</b> (fine-grained) or use a classic token with <b>repo</b>.','#c0392b'); return; }
+    store.set('ghtoken',t); if(S.pending&&S.pending.err){ S.pending=null; store.set('pending',null); setStatus(); }
+    say('✓ Token works — saved. Now tap <b>Choose PDF → process on GitHub</b>.','#2e7d32');
+    const b=document.getElementById('aCloud'); if(b) b.disabled=false;
+  }catch(e){ say('Could not reach GitHub — check the internet connection and try again.','#c0392b'); }
+}
 function ghReq(method,path,body,onProg){
   return new Promise((res,rej)=>{
     const x=new XMLHttpRequest(); x.open(method,API+path);
     x.setRequestHeader('Authorization','Bearer '+ghToken()); x.setRequestHeader('Accept','application/vnd.github+json');
     if(onProg) x.upload.onprogress=e=>e.lengthComputable&&onProg(e.loaded/e.total);
-    x.onload=()=>{ if(x.status>=200&&x.status<300) res(x.responseText?JSON.parse(x.responseText):{}); else rej(new Error(`GitHub ${x.status}: ${(x.responseText||'').slice(0,160)}`)); };
+    x.onload=()=>{ if(x.status>=200&&x.status<300) res(x.responseText?JSON.parse(x.responseText):{}); else rej(new Error(x.status===401?'GitHub rejected the token (invalid or expired) — tap ⤓ → GitHub connection → paste a new token → Check & save':x.status===403||x.status===404?'the token has no write access to '+CFG.repo+' (needs Contents + Actions: Read and write)':`GitHub ${x.status}: ${(x.responseText||'').slice(0,120)}`)); };
     x.onerror=()=>rej(new Error('network error'));
     x.send(body?JSON.stringify(body):null);
   });
@@ -573,7 +593,8 @@ function addSheet(){
     <details style="margin-top:12px" ${has?'':'open'}><summary style="font-size:14px;cursor:pointer">GitHub connection ${has?'✓':''}</summary>
       <p class="note"><a class="btn" style="margin:4px 0 8px" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Open GitHub token page ↗</a><br> Repository access: <b>Only select repositories → ${CFG.owner}/${CFG.repo}</b>. Permissions: <b>Contents: Read and write</b> and <b>Actions: Read and write</b>. The token stays on this phone.</p>
       <input class="field" id="aTok" type="password" placeholder="github_pat_…" value="${esc(ghToken())}" autocomplete="off">
-      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="aSave">Save token</button>${has?'<button class="btn" id="aClear">Remove</button>':''}</div>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="aSave">Check &amp; save token</button>${has?'<button class="btn" id="aClear">Remove</button>':''}</div>
+      <div class="note" id="aMsg" style="margin-top:8px"></div>
     </details>
     <details style="margin-top:10px"><summary style="font-size:14px;cursor:pointer">Offline: process on this phone instead</summary>
       <p class="note">No upload. Text pages come out fine; scanned pages need the in-browser OCR engine, which is slow and rougher than the GitHub processor. The result stays on this phone.</p>
@@ -583,7 +604,7 @@ function addSheet(){
   scrim.onclick=close;
   sh.addEventListener('click',e=>{
     const id=e.target.id;
-    if(id==='aSave'){ store.set('ghtoken',sh.querySelector('#aTok').value.trim()); toast('Token saved'); close(); addSheet(); }
+    if(id==='aSave'){ const t=cleanToken(sh.querySelector('#aTok').value); sh.querySelector('#aTok').value=t; checkToken(t, sh.querySelector('#aMsg')); }
     if(id==='aClear'){ store.set('ghtoken',''); close(); addSheet(); }
     if(id==='aCloud'){ $('#file').dataset.mode='cloud'; $('#file').click(); close(); }
     if(id==='aLocal'){ $('#file').dataset.mode='local'; $('#file').click(); close(); }
@@ -862,7 +883,7 @@ $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button'); if(!
 $('#lib').addEventListener('click',e=>{const c=e.target.closest('.card'); if(c) return openArticle(c.dataset.id); const p=e.target.closest('.pcard'); if(p){ const pg=S.cur.pages.find(x=>x.p===+p.dataset.p); if(pg&&pg.pending) return toast('Still scanning this page…'); location.hash='lens-'+p.dataset.p;} });
 let qT; $('#q').addEventListener('input',e=>{clearTimeout(qT); qT=setTimeout(()=>{S.q=e.target.value; renderLib();},150);});
 $('#btnSettings').onclick=settingsSheet; $('#rSettings').onclick=settingsSheet;
-$('#btnImport').onclick=addSheet;
+$('#btnImport').onclick=()=>{ if(S.pending&&S.pending.err){ S.pending=null; setStatus(); } addSheet(); };
 $('#file').onchange=e=>{const f=e.target.files[0]; e.target.value=''; if(!f) return; if(e.target.dataset.mode==='cloud') cloudUpload(f); else importPdf(f);};
 $('#edSel').onchange=e=>selectEdition(e.target.value);
 $('#rBack').onclick=()=>{ location.hash=''; };
