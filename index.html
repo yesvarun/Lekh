@@ -145,6 +145,10 @@ input[type=range]{flex:1;accent-color:var(--accent)}
 .kchip svg{width:16px;height:16px}
 .kw{text-decoration:underline dotted #2F5D50 2px;text-underline-offset:3px;cursor:pointer}
 .def h5{font:700 26px/1.2 var(--rfont);margin:0 0 2px}
+.def .dhead{display:flex;align-items:center;gap:10px}.def .spk{border:1px solid var(--line);background:var(--bg);border-radius:999px;width:38px;height:38px;font-size:17px;cursor:pointer}
+.def .trans{display:flex;flex-direction:column;gap:4px;background:var(--bg);border-radius:10px;padding:9px 12px;margin:10px 0;font-size:17px}.def .trans b{font:600 12px var(--ui);color:var(--muted);margin-right:8px}.def .trans a{text-decoration:none;font-size:14px}
+.def .rel{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.def .rel b{font:600 12px var(--ui);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-right:4px}
+.def .relw{border:1px solid var(--line);background:none;color:var(--ink);border-radius:999px;padding:3px 10px;font-size:13.5px;cursor:pointer}
 .def .pos{font:600 12px var(--ui);text-transform:uppercase;letter-spacing:.06em;color:#2F5D50;margin:14px 0 4px}
 body[data-theme=dark] .def .pos,body[data-theme=black] .def .pos{color:#7fc2ad}
 .def ol{margin:0;padding-left:20px;font:16px/1.5 var(--rfont)}
@@ -415,7 +419,7 @@ function openArticle(id, keepScroll){
   $('#reader').classList.remove('hidden');
   document.body.style.overflow='hidden';
   const pr=S.progress[akey(a)]||0;
-  requestAnimationFrame(()=>{ const r=$('#reader'); r.scrollTop= (!keepScroll && pr>0.02 && pr<0.97) ? pr*(r.scrollHeight-r.clientHeight) : 0; onRScroll(); });
+  requestAnimationFrame(()=>{ const r=$('#reader'); if(!keepScroll) r.scrollTop= (pr>0.02 && pr<0.97) ? pr*(r.scrollHeight-r.clientHeight) : 0; onRScroll(); });
   if(location.hash!=='#a-'+a.id) location.hash='a-'+a.id;
 }
 function closeReader(){ $('#reader').classList.add('hidden'); document.body.style.overflow=''; curArt=null; renderLib(); }
@@ -676,14 +680,6 @@ function lemmas(w){ const l=w.toLowerCase().replace(/[’']s$/,''); const c=[l];
   if(l.endsWith('ing')){ c.push(l.slice(0,-3)); c.push(l.slice(0,-3)+'e'); if(/(.)\1ing$/.test(l)) c.push(l.slice(0,-4)); }
   if(l.endsWith('ily')) c.push(l.slice(0,-3)+'y'); if(l.endsWith('ly')) c.push(l.slice(0,-2));
   return [...new Set(c)]; }
-async function lookupWord(word){
-  const L=lemmas(word); const first=L[0][0]; const letter=/[a-z]/.test(first)?first:'_';
-  const sh=await koshShard(letter);
-  if(sh) for(const k of L) if(sh[k]) return {word:k,meanings:sh[k],source:'WordNet — Kosh offline dictionary'};
-  try{ const r=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(L[0])); if(r.ok){ const e=(await r.json())[0];
-    return {word:e.word,phonetic:e.phonetic||'',meanings:e.meanings.map(m=>({partOfSpeech:m.partOfSpeech,definitions:m.definitions.slice(0,3).map(d=>({definition:d.definition,example:d.example||''})),synonyms:(m.synonyms||[]).slice(0,8)})),source:'dictionaryapi.dev'}; } }catch(e){}
-  return null;
-}
 function sentenceOf(text, word){
   text=(text||'').replace(/\s+/g,' ').trim(); if(!text) return '';
   const ss=text.match(/[^.!?]+[.!?]+["”’)]*|[^.!?]+$/g)||[text];
@@ -698,42 +694,132 @@ function koshLink(word,ctx){
   if(curArt){ q.set('from',artFrom()); q.set('fromUrl',artUrl()); }
   return KOSH+'index.html?'+q.toString();
 }
+/* ---- full Kosh-style lookup: offline WordNet + Wiktionary + dictionaryapi.dev + Datamuse + Hindi/Punjabi ---- */
+function stripTags(s){ const d=document.createElement('div'); d.innerHTML=String(s||''); return (d.textContent||'').replace(/\s+/g,' ').trim(); }
+async function lookupOffline(word){
+  for(const k of lemmas(word)){ const f=k[0]; const sh=await koshShard(/[a-z]/.test(f)?f:'_'); if(sh&&sh[k]&&sh[k].length) return {word:k,phonetic:'',audio:'',meanings:sh[k],source:'WordNet (offline)'}; }
+  return null;
+}
+async function fetchWikt(word){
+  try{ const r=await fetch('https://en.wiktionary.org/api/rest_v1/page/definition/'+encodeURIComponent(word.toLowerCase())); if(!r.ok) return null;
+    const d=await r.json(); const en=d.en||[]; 
+    const ms=en.slice(0,8).map(m=>({partOfSpeech:m.partOfSpeech||'',definitions:(m.definitions||[]).slice(0,6).map(x=>({definition:stripTags(x.definition),example:x.parsedExamples&&x.parsedExamples.length?stripTags(x.parsedExamples[0].example):(x.examples&&x.examples.length?stripTags(x.examples[0]):'')})).filter(x=>x.definition),synonyms:[]})).filter(m=>m.definitions.length);
+    return ms.length?{word,phonetic:'',audio:'',meanings:ms}:null; }catch(e){ return null; }
+}
+async function fetchDict(word){
+  try{ const r=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(word)); if(!r.ok) return null; const e=(await r.json())[0];
+    let audio='',accent='',ph='',phGb='';
+    for(const p of e.phonetics||[]){ const s=p.audio||''; const gb=/-gb|_gb|\/uk\//i.test(s); if(s){ if(gb&&accent!=='British'){ audio=s; accent='British'; } else if(!audio){ audio=s; accent=/-us|_us/i.test(s)?'American':''; } } if(p.text){ if(gb&&!phGb) phGb=p.text; if(!ph) ph=p.text; } }
+    return {word:e.word,phonetic:phGb||e.phonetic||ph,audio,audioAccent:accent,meanings:(e.meanings||[]).map(m=>({partOfSpeech:m.partOfSpeech,definitions:(m.definitions||[]).slice(0,4).map(d=>({definition:d.definition,example:d.example||''})),synonyms:(m.synonyms||[]).slice(0,6)}))}; }catch(e){ return null; }
+}
+async function fetchMuse(word){
+  const q=p=>fetch('https://api.datamuse.com/words?max=8&'+p+'='+encodeURIComponent(word)).then(r=>r.ok?r.json():[]).then(l=>l.map(x=>x.word)).catch(()=>[]);
+  const ipa=fetch('https://api.datamuse.com/words?sp='+encodeURIComponent(word)+'&qe=sp&md=rs&ipa=1&max=1').then(r=>r.ok?r.json():[]).then(l=>{ const o={}; if(l.length){ o.syllables=l[0].numSyllables; (l[0].tags||[]).forEach(t=>{ if(t.startsWith('pron:')) o.phonetic='/'+t.slice(5)+'/'; }); } return o; }).catch(()=>({}));
+  const [syn,ant,rel,ip]=await Promise.all([q('rel_syn'),q('rel_ant'),q('rel_trg'),ipa]);
+  return {related:{synonyms:syn,antonyms:ant,related:rel},ipa:ip};
+}
+const TRANS_KEY='kosh_translations_v1';   // shared with Kosh: a word is never translated twice
+async function fetchTrans(word){
+  const key=word.trim().toLowerCase(); let cache={}; try{ cache=JSON.parse(localStorage.getItem(TRANS_KEY))||{}; }catch(e){}
+  if(cache[key]) return cache[key];
+  const one=t=>fetch('https://api.mymemory.translated.net/get?q='+encodeURIComponent(key)+'&langpair=en|'+t).then(r=>r.ok?r.json():null).then(d=>{ const x=(d&&d.responseData&&d.responseData.translatedText||'').trim(); return (!x||/MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID|NO QUERY/i.test(x)||x.toLowerCase()===key)?'':x; }).catch(()=>'');
+  const [hi,pa]=await Promise.all([one('hi'),one('pa')]); const out={hi,pa};
+  if(hi||pa){ cache[key]=out; try{ localStorage.setItem(TRANS_KEY,JSON.stringify(cache)); }catch(e){} }
+  return out;
+}
+function mergeEntry(base, wk, dc, word){
+  let e=null;
+  if(wk){ e=Object.assign({},wk,{source:'Wiktionary'}); }
+  if(dc){ if(!e) e=Object.assign({},dc,{source:'dictionaryapi.dev'}); else { e.phonetic=e.phonetic||dc.phonetic; e.audio=dc.audio; e.audioAccent=dc.audioAccent; const have=new Set(e.meanings.map(m=>(m.partOfSpeech||'').toLowerCase())); dc.meanings.forEach(m=>{ if(!have.has((m.partOfSpeech||'').toLowerCase())) e.meanings.push(m); }); e.source='Wiktionary + dictionaryapi.dev'; } }
+  if(!e&&base) e=Object.assign({},base);
+  if(e&&base&&e!==base&&!e.meanings.length) e.meanings=base.meanings;
+  if(e) e.word=e.word||word;
+  return e;
+}
+let britishVoice=null;
+function pickVoice(){ if(!('speechSynthesis' in window)) return null; const v=speechSynthesis.getVoices()||[]; return britishVoice=v.find(x=>/^en[-_]GB$/i.test(x.lang))||v.find(x=>/en[-_]GB/i.test(x.lang))||v.find(x=>/UK English|British|Daniel|Serena|Kate|Arthur/i.test(x.name))||null; }
+if('speechSynthesis' in window){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
+function speakIt(text, lang){ try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.lang=lang||'en-GB'; if(!lang||lang==='en-GB'){ const v=britishVoice||pickVoice(); if(v) u.voice=v; } u.rate=0.9; speechSynthesis.speak(u); }catch(e){} }
+
 function saveToKosh(entry, ctx){
   const list=koshWords(); const id='en:'+entry.word.toLowerCase();
   const c=ctx?{text:ctx,from:artFrom(),url:artUrl(),at:Date.now()}:null;
   let w=list.find(x=>x.id===id);
-  if(w){ if(c){ w.contexts=w.contexts||[]; if(!w.contexts.some(x=>(x.text||'').toLowerCase()===c.text.toLowerCase())) w.contexts.unshift(c); w.contexts=w.contexts.slice(0,5);} }
-  else { list.push({id,word:entry.word,lang:'en',phonetic:entry.phonetic||'',audio:'',audioAccent:'',syllables:null,meanings:entry.meanings||[],related:null,source:entry.source||'',translations:null,savedAt:Date.now(),box:1,nextReview:Date.now(),lastReviewed:null,contexts:c?[c]:[]}); }
+  if(!w){ w={id,word:entry.word,lang:'en',phonetic:'',audio:'',audioAccent:'',syllables:null,meanings:[],related:null,source:'',translations:null,savedAt:Date.now(),box:1,nextReview:Date.now(),lastReviewed:null,contexts:[]}; list.push(w); }
+  // keep the richest data we have
+  if(entry.meanings&&entry.meanings.length&&(!w.meanings||!w.meanings.length||(entry.source||'').includes('Wiktionary')||(entry.source||'').includes('dictionaryapi'))) { w.meanings=entry.meanings; w.source=entry.source||w.source; }
+  for(const k of ['phonetic','audio','audioAccent','syllables']) if(entry[k]) w[k]=entry[k];
+  if(entry.related) w.related=entry.related;
+  if(entry.translations&&(entry.translations.hi||entry.translations.pa)) w.translations=entry.translations;
+  if(c){ w.contexts=w.contexts||[]; if(!w.contexts.some(x=>(x.text||'').toLowerCase()===c.text.toLowerCase())) w.contexts.unshift(c); w.contexts=w.contexts.slice(0,5); }
   try{ localStorage.setItem('kosh_words_v1',JSON.stringify(list)); return true; }catch(e){ return false; }
+}
+// Android back closes the sheet instead of leaving the article
+let sheetCloser=null;
+window.addEventListener('popstate',()=>{ if(sheetCloser){ const f=sheetCloser; sheetCloser=null; f(); } });
+function sheetHistory(close){ history.pushState({lekhSheet:1},''); sheetCloser=close; }
+function closeSheetViaBack(){ if(sheetCloser&&history.state&&history.state.lekhSheet) history.back(); else if(sheetCloser){ const f=sheetCloser; sheetCloser=null; f(); } }
+
+function defHtml(e, word, ctx, st){
+  const chips=(label,list)=>list&&list.length?`<div class="rel"><b>${label}</b>${list.slice(0,8).map(x=>`<button class="relw" data-w="${esc(x)}">${esc(x)}</button>`).join('')}</div>`:'';
+  const tr=e&&e.translations;
+  return `<div class="dhead"><h5>${esc(e?e.word:word)}</h5><button class="spk" id="kSpeak" title="Pronounce">🔊</button></div>
+    <div class="note">${[e&&e.phonetic, e&&e.syllables?e.syllables+' syllable'+(e.syllables>1?'s':''):'', e&&e.audio?`<a href="#" id="kAudio">▶ ${esc(e.audioAccent||'recording')}</a>`:''].filter(Boolean).join(' · ')}</div>
+    ${tr&&(tr.hi||tr.pa)?`<div class="trans">${tr.hi?`<span><b>हिन्दी</b> ${esc(tr.hi)} <a href="#" class="tspk" data-t="${esc(tr.hi)}" data-l="hi-IN">🔊</a></span>`:''}${tr.pa?`<span><b>ਪੰਜਾਬੀ</b> ${esc(tr.pa)} <a href="#" class="tspk" data-t="${esc(tr.pa)}" data-l="pa-IN">🔊</a></span>`:''}<div class="src">Machine translation — a hint, not a definition</div></div>`:(st.trans?'<div class="note">Translating to Hindi / Punjabi…</div>':'')}
+    ${ctx?`<div class="ctx">${esc(ctx)}</div>`:''}
+    ${e&&e.meanings.length?e.meanings.slice(0,8).map(m=>`<div class="pos">${esc(m.partOfSpeech||'')}</div><ol>${(m.definitions||[]).slice(0,6).map(d=>`<li>${esc(d.definition)}${d.example?`<div class="ex">“${esc(d.example)}”</div>`:''}</li>`).join('')}</ol>${m.synonyms&&m.synonyms.length?`<div class="syn">${m.synonyms.slice(0,8).map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:''}`).join(''):(st.online?'<p class="note">Looking up…</p>':'<p class="note">No definition found.</p>')}
+    ${e&&e.related?chips('Synonyms',e.related.synonyms)+chips('Opposites',e.related.antonyms)+chips('Goes with',e.related.related):''}
+    ${st.online&&e&&e.meanings.length?'<p class="note">Getting more from Wiktionary…</p>':''}
+    <div class="actions" style="margin:16px 0 0">
+      ${st.saved?`<span class="note" style="align-self:center">✓ Saved in Kosh</span>${st.wasIn?'':'<button class="btn" id="kUndo">Undo</button>'}`:''}
+      <a class="btn ${st.saved?'':'kosh'}" href="${esc(koshLink(e?e.word:word,ctx))}" target="_blank" rel="noopener">Open in Kosh</a>
+      <button class="btn" id="kCopy">Copy</button>
+    </div>
+    ${e&&e.source?`<div class="src">${esc(e.source)}</div>`:''}`;
 }
 async function openDefine(word, ctx){
   word=(word||'').trim().replace(/^[^A-Za-z]+|[^A-Za-z’'-]+$/g,''); if(!word) return;
-  hideChip();
+  hideChip(); try{ getSelection().removeAllRanges(); }catch(e){}
+  const y=$('#reader').scrollTop;
   const scrim=document.createElement('div'); scrim.className='scrim';
   const sh=document.createElement('div'); sh.className='sheet def';
   sh.innerHTML=`<h5>${esc(word)}</h5><div class="note">Looking up…</div>`;
-  const close=()=>{scrim.remove();sh.remove();}; scrim.onclick=close;
-  document.body.append(scrim,sh);
-  const e=await lookupWord(word);
-  // every word you look up goes straight into Kosh (with its sentence)
-  const entry=e||{word:word.toLowerCase(),meanings:[],source:''};
-  const wasIn=KOSH_LOCAL&&koshWords().some(x=>x.id==='en:'+entry.word.toLowerCase());
-  const saved=KOSH_LOCAL&&saveToKosh(entry,ctx);
-  if(saved&&curArt){ const y=$('#reader').scrollTop; openArticle(curArt.id,true); $('#reader').scrollTop=y; }
-  sh.innerHTML=`<h5>${esc(e?e.word:word)}</h5>${e&&e.phonetic?`<div class="note">${esc(e.phonetic)}</div>`:''}
-    ${ctx?`<div class="ctx">${esc(ctx)}</div>`:''}
-    ${e?e.meanings.slice(0,4).map(m=>`<div class="pos">${esc(m.partOfSpeech||'')}</div><ol>${(m.definitions||[]).slice(0,3).map(d=>`<li>${esc(d.definition)}${d.example?`<div class="ex">“${esc(d.example)}”</div>`:''}</li>`).join('')}</ol>${m.synonyms&&m.synonyms.length?`<div class="syn">${m.synonyms.slice(0,8).map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:''}`).join(''):'<p class="note">No definition found. Open it in Kosh for more sources.</p>'}
-    <div class="actions" style="margin:16px 0 0">
-      ${saved?`<span class="note" style="align-self:center">✓ Saved in Kosh</span>${wasIn?'':'<button class="btn" id="kUndo">Undo</button>'}`:''}
-      <a class="btn ${saved?'':'kosh'}" href="${esc(koshLink(e?e.word:word,ctx))}" target="_blank" rel="noopener">Open in Kosh</a>
-      <button class="btn" id="kCopy">Copy</button>
-    </div>
-    ${e?`<div class="src">${esc(e.source)}</div>`:''}`;
-  sh.addEventListener('click',ev=>{
-    if(ev.target.id==='kUndo'){ try{ const id='en:'+entry.word.toLowerCase(); localStorage.setItem('kosh_words_v1',JSON.stringify(koshWords().filter(x=>x.id!==id))); }catch(_){} ev.target.previousElementSibling.textContent='Removed from Kosh'; ev.target.remove(); if(curArt){ const y=$('#reader').scrollTop; openArticle(curArt.id,true); $('#reader').scrollTop=y; } }
-    if(ev.target.id==='kCopy') copyText(e?`${e.word}: ${e.meanings.map(m=>m.definitions[0]&&m.definitions[0].definition).filter(Boolean).join('; ')}`:word);
-  });
+  const close=()=>{ scrim.remove(); sh.remove(); $('#reader').scrollTop=y; };
+  scrim.onclick=closeSheetViaBack;
+  document.body.append(scrim,sh); sheetHistory(close);
+  const st={online:navigator.onLine!==false, trans:navigator.onLine!==false, saved:false, wasIn:false};
+  let e=null;
+  const paint=()=>{ if(sh.isConnected){ const s=sh.scrollTop; sh.innerHTML=defHtml(e,word,ctx,st); sh.scrollTop=s; } };
+  const store_=()=>{ if(!KOSH_LOCAL) return; const en=e||{word:lemmas(word)[0],meanings:[],source:''}; st.saved=saveToKosh(en,ctx); };
+  // 1) offline WordNet — instant
+  const base=await lookupOffline(word); e=base;
+  const key=(base&&base.word)||lemmas(word)[0];
+  st.wasIn=KOSH_LOCAL&&koshWords().some(x=>x.id==='en:'+key); store_(); paint(); underlineSaved();
+  if(!st.online) return;
+  // 2) online sources + translation, in parallel
+  const transP=fetchTrans(key).then(t=>{ st.trans=false; if(e){ e.translations=t; } else e={word:key,meanings:[],translations:t}; store_(); paint(); });
+  const [wk,dc,mu]=await Promise.all([fetchWikt(key),fetchDict(key),fetchMuse(key)]);
+  let m=mergeEntry(base,wk,dc,key);
+  if(!m&&base) m=base;
+  if(m){ m.related=mu.related; if(!m.phonetic&&mu.ipa.phonetic) m.phonetic=mu.ipa.phonetic; if(mu.ipa.syllables) m.syllables=mu.ipa.syllables; if(e&&e.translations) m.translations=e.translations; e=m; }
+  st.online=false; store_(); paint();
+  await transP;
 }
+function underlineSaved(){
+  if(!curArt||$('#reader').classList.contains('hidden')) return;
+  const y=$('#reader').scrollTop; openArticle(curArt.id,true); $('#reader').scrollTop=y;
+}
+
+document.addEventListener('click',ev=>{
+  const sh=ev.target.closest('.sheet.def'); if(!sh) return;
+  const t=ev.target; const word=(sh.querySelector('h5')||{}).textContent||'';
+  if(t.id==='kSpeak'){ speakIt(word); }
+  if(t.id==='kAudio'){ ev.preventDefault(); const w=koshWords().find(x=>x.id==='en:'+word.toLowerCase()); if(w&&w.audio) new Audio(w.audio).play().catch(()=>speakIt(word)); else speakIt(word); }
+  if(t.classList.contains('tspk')){ ev.preventDefault(); speakIt(t.dataset.t,t.dataset.l); }
+  if(t.classList.contains('relw')){ closeSheetViaBack(); setTimeout(()=>openDefine(t.dataset.w,''),250); }
+  if(t.id==='kUndo'){ try{ const id='en:'+word.toLowerCase(); localStorage.setItem('kosh_words_v1',JSON.stringify(koshWords().filter(x=>x.id!==id))); }catch(_){} t.previousElementSibling.textContent='Removed from Kosh'; t.remove(); underlineSaved(); }
+  if(t.id==='kCopy'){ const w=koshWords().find(x=>x.id==='en:'+word.toLowerCase()); copyText(w&&w.meanings&&w.meanings.length?`${word}: ${w.meanings.map(m=>m.definitions[0]&&m.definitions[0].definition).filter(Boolean).join('; ')}`:word); }
+});
 function koshHelp(){ toast('Long-press any word, then tap “Kosh” — it is saved to Kosh automatically. Saved words get a dotted underline.'); }
 const chip=document.createElement('button'); chip.className='kchip hidden';
 chip.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/></svg>Kosh';
