@@ -715,22 +715,26 @@ async function openDefine(word, ctx){
   const close=()=>{scrim.remove();sh.remove();}; scrim.onclick=close;
   document.body.append(scrim,sh);
   const e=await lookupWord(word);
-  const saved=KOSH_LOCAL&&e&&koshWords().some(x=>x.id==='en:'+e.word.toLowerCase());
+  // every word you look up goes straight into Kosh (with its sentence)
+  const entry=e||{word:word.toLowerCase(),meanings:[],source:''};
+  const wasIn=KOSH_LOCAL&&koshWords().some(x=>x.id==='en:'+entry.word.toLowerCase());
+  const saved=KOSH_LOCAL&&saveToKosh(entry,ctx);
+  if(saved&&curArt){ const y=$('#reader').scrollTop; openArticle(curArt.id,true); $('#reader').scrollTop=y; }
   sh.innerHTML=`<h5>${esc(e?e.word:word)}</h5>${e&&e.phonetic?`<div class="note">${esc(e.phonetic)}</div>`:''}
     ${ctx?`<div class="ctx">${esc(ctx)}</div>`:''}
     ${e?e.meanings.slice(0,4).map(m=>`<div class="pos">${esc(m.partOfSpeech||'')}</div><ol>${(m.definitions||[]).slice(0,3).map(d=>`<li>${esc(d.definition)}${d.example?`<div class="ex">“${esc(d.example)}”</div>`:''}</li>`).join('')}</ol>${m.synonyms&&m.synonyms.length?`<div class="syn">${m.synonyms.slice(0,8).map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:''}`).join(''):'<p class="note">No definition found. Open it in Kosh for more sources.</p>'}
     <div class="actions" style="margin:16px 0 0">
-      ${KOSH_LOCAL&&e?`<button class="btn kosh" id="kSave">${saved?'In Kosh ✓ · add this sentence':'Save to Kosh'}</button>`:''}
-      <a class="btn ${KOSH_LOCAL&&e?'':'kosh'}" href="${esc(koshLink(e?e.word:word,ctx))}" target="_blank" rel="noopener">Open in Kosh</a>
+      ${saved?`<span class="note" style="align-self:center">✓ Saved in Kosh</span>${wasIn?'':'<button class="btn" id="kUndo">Undo</button>'}`:''}
+      <a class="btn ${saved?'':'kosh'}" href="${esc(koshLink(e?e.word:word,ctx))}" target="_blank" rel="noopener">Open in Kosh</a>
       <button class="btn" id="kCopy">Copy</button>
     </div>
     ${e?`<div class="src">${esc(e.source)}</div>`:''}`;
   sh.addEventListener('click',ev=>{
-    if(ev.target.id==='kSave'){ if(saveToKosh(e,ctx)){ ev.target.textContent='Saved in Kosh ✓'; toast('Saved to Kosh with its sentence'); if(curArt){ const y=$('#reader').scrollTop; openArticle(curArt.id,true); $('#reader').scrollTop=y; } } else toast('Could not save'); }
+    if(ev.target.id==='kUndo'){ try{ const id='en:'+entry.word.toLowerCase(); localStorage.setItem('kosh_words_v1',JSON.stringify(koshWords().filter(x=>x.id!==id))); }catch(_){} ev.target.previousElementSibling.textContent='Removed from Kosh'; ev.target.remove(); if(curArt){ const y=$('#reader').scrollTop; openArticle(curArt.id,true); $('#reader').scrollTop=y; } }
     if(ev.target.id==='kCopy') copyText(e?`${e.word}: ${e.meanings.map(m=>m.definitions[0]&&m.definitions[0].definition).filter(Boolean).join('; ')}`:word);
   });
 }
-function koshHelp(){ toast('Long-press any word, then tap “Kosh”. Saved words get a dotted underline.'); }
+function koshHelp(){ toast('Long-press any word, then tap “Kosh” — it is saved to Kosh automatically. Saved words get a dotted underline.'); }
 const chip=document.createElement('button'); chip.className='kchip hidden';
 chip.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/></svg>Kosh';
 document.body.appendChild(chip);
