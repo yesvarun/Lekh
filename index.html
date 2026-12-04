@@ -610,7 +610,7 @@ function addSheet(){
     <p class="note">Text pages appear in seconds. Scanned pages are then read by Gemini one by one and added to the list — keep Lekh open till the bar is full. If you leave midway it continues next time you open Lekh.</p>
     <details style="margin-top:10px" ${gk?'':'open'}><summary style="font-size:14px;cursor:pointer">Gemini key ${gk?'✓':'(one time, free)'}</summary>
       <p class="note">Gemini reads the scanned pages and proofreads the rest. Your key stays on this phone and is sent only to Google. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get / copy your key ↗</a></p>
-      <input class="field" id="aKey" type="password" placeholder="AIza…" value="${esc(gk)}" autocomplete="off">
+      <input class="field" id="aKey" type="password" placeholder="AQ.… (or AIza…)" value="${esc(gk)}" autocomplete="off">
       <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="aKeySave">Check &amp; save key</button>${gk?'<button class="btn" id="aKeyClear">Remove</button>':''}</div>
       <div class="note" id="aKeyMsg" style="margin-top:8px"></div>
     </details>
@@ -634,7 +634,7 @@ function addSheet(){
   document.body.append(scrim,sh);
 }
 async function checkGemini(k, el){
-  if(!/^[\w-]{20,}$/.test(k)){ el.innerHTML='<span style="color:var(--accent)">That doesn\'t look like a Gemini key (it starts with AIza…).</span>'; return; }
+  k=k.replace(/^["']|["']$/g,''); if(!/^[\w.\-]{20,}$/.test(k)){ el.innerHTML='<span style="color:var(--accent)">That doesn\'t look like a Gemini key — copy the whole key (new keys start with AQ.).</span>'; return; }
   el.textContent='Checking with Google…';
   try{
     const r=await fetch(GEM+'models?pageSize=5&key='+encodeURIComponent(k));
@@ -846,7 +846,7 @@ const AI={
     let names=[];
     try{
       const r=await fetch(GEM+'models?pageSize=300&key='+encodeURIComponent(this.key()));
-      if(r.status===400||r.status===401||r.status===403){ this.dead='key'; return; }
+      if(r.status===400||r.status===401){ this.dead='key'; return; }
       const j=await r.json();
       for(const m of j.models||[]){
         const n=m.name.split('/').pop();
@@ -891,7 +891,8 @@ const AI={
         if(!this.noRes){ this.noRes=true; continue; }
         return null;
       }
-      if(r.status===401||r.status===403){ this.dead='key'; break; }
+      if(r.status===401){ this.dead='key'; break; }
+      if(r.status===403){ if(/API key|API_KEY|SERVICE_DISABLED|has not been used/i.test(msg)&&!/model/i.test(msg)){ this.dead='key'; break; } if(this.next()) continue; this.dead='key'; break; }
       if(r.status===404){ if(this.next()) continue; this.dead='model'; break; }
       if(r.status===429){
         const perMin=/per ?minute|PerMinute/i.test(msg), perDay=/per ?day|PerDay|daily/i.test(msg), zero=/limit: ?0\b/.test(msg);

@@ -10,7 +10,7 @@ Live app: **https://yesvarun.github.io/Lekh/**
 
 1. Open **https://yesvarun.github.io/Lekh/** in Chrome → ⋮ → **Add to Home screen / Install app**.
    (Needed so Lekh shows up in Android's Share menu.)
-2. Lekh → ⤓ → **Gemini key** → paste your free key from **aistudio.google.com/apikey** → *Check & save key*.
+2. Lekh → ⤓ → **Gemini key** → paste your free key from **aistudio.google.com/apikey** (new keys start with `AQ.`) → *Check & save key*.
    The key stays on the phone and is sent only to Google.
 
 No GitHub token needed.
