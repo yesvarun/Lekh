@@ -1,0 +1,35 @@
+name: Build Android APK
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Signing key (optional repo secret)
+        env: { KS: '${{ secrets.LEKH_KEYSTORE_B64 }}' }
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/lekh.jks"; echo "LEKH_KEYSTORE_FILE=$RUNNER_TEMP/lekh.jks" >> "$GITHUB_ENV"; fi
+      - name: Build signed APK
+        working-directory: android
+        env: { LEKH_KEY_PASSWORD: '${{ secrets.LEKH_KEY_PASSWORD }}' }
+        run: gradle --no-daemon assembleRelease
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk Lekh.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: Lekh-apk, path: Lekh.apk }
+      - name: Publish as the "latest" download
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release delete apk-latest --yes --cleanup-tag || true
+          gh release create apk-latest Lekh.apk --title "Lekh Android app (build ${{ github.run_number }})" \
+            --notes "Install Lekh.apk on your phone. Download link that always points to the newest build: https://github.com/${{ github.repository }}/releases/download/apk-latest/Lekh.apk" --latest

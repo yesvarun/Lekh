@@ -1,0 +1,35 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.yesvarun.lekh'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.yesvarun.lekh'
+        minSdk 21
+        targetSdk 34
+        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+        versionName "1.0." + (System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+    }
+    // Optional fixed signing key from repo secrets (LEKH_KEYSTORE_B64 + LEKH_KEY_PASSWORD).
+    // Without them the APK is signed with a throwaway key; harmless here because the app keeps no data of
+    // its own (everything lives in Chrome), so a new build is installed after removing the old one.
+    def ks = System.getenv('LEKH_KEYSTORE_FILE')
+    signingConfigs {
+        if (ks) {
+            release {
+                storeFile file(ks)
+                storePassword System.getenv('LEKH_KEY_PASSWORD')
+                keyAlias 'lekh'
+                keyPassword System.getenv('LEKH_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release { minifyEnabled false; signingConfig ks ? signingConfigs.release : signingConfigs.debug }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

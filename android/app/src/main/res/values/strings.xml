@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appName">Lekh</string>
+    <string name="launchUrl">https://yesvarun.github.io/Lekh/index.html</string>
+    <string name="providerAuthority">com.yesvarun.lekh.fileprovider</string>
+    <string name="assetStatements" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://yesvarun.github.io\"}}]</string>
+    <string name="shareTarget" translatable="false">{\"action\": \"https://yesvarun.github.io/Lekh/share-target\", \"method\": \"POST\", \"enctype\": \"multipart/form-data\", \"params\": {\"title\": \"title\", \"text\": \"text\", \"files\": [{\"name\": \"pdf\", \"accept\": [\"application/pdf\", \".pdf\"]}]}}</string>
+</resources>
