@@ -354,7 +354,7 @@ function setStatus(){
     if(ed.loading){
       h+=`<b>${esc(ed.title)}</b> · loading…`;
     } else if(st.running){
-      h+=`<b>${esc(ed.date||ed.title)}</b>${ed.added?` · added ${esc(fmtAdded(ed.added))}`:''}<br>${esc(st.msg||'Processing…')} · ${st.done}/${st.total} pages · ${ed.articles.length} articles so far${ed.cloud?' · scanned pages appear automatically':' · keep this tab open'}`;
+      h+=`<b>${esc(ed.date||ed.title)}</b>${ed.added?` · added ${esc(fmtAdded(ed.added))}`:''}<br>${esc(st.msg||'Processing…')} · ${st.done}/${st.total} pages · ${ed.articles.length} articles so far${ed.cloud?' · scanned pages appear automatically':' · keep this tab open'}${ed.cloud?'':`<br><span style="font-size:12.5px;color:${AI.on()?'var(--muted)':'var(--accent)'}">${esc(AI.state())}</span>`}`;
     } else {
       const aiN=ed.articles.filter(a=>a.ai).length;
       h+=`<b>${esc(ed.date||ed.title)}</b>${ed.added?`<br><span style="font-size:12.5px">Paper date ${esc(DATE_SRC[ed.dateSrc]||'')} · added ${esc(fmtAdded(ed.added))}</span>`:''}<br>${ed.articles.length} articles · ${pages} pages (${pages-scans} text, ${scans} scanned)${ed.cloud?' · proofread':aiN?` · ${aiN} restored by Gemini`:''}`;
@@ -645,7 +645,10 @@ async function checkGemini(k, el){
   el.textContent='Checking with Google…';
   try{
     const r=await fetch(GEM+'models?pageSize=5&key='+encodeURIComponent(k));
-    if(r.ok){ store.set('gkey',k); store.set('quotaDay',''); AI.reset(); el.innerHTML='✓ Key works. Saved on this phone.'; setStatus(); const ed=S.cur; if(ed&&!ed.cloud&&!RUNNING.has(ed.id)&&workLeft(ed)) el.innerHTML+=' Tap <b>✨ Improve with AI</b> on the edition to redo its scanned pages.'; return; }
+    if(r.ok){ store.set('gkey',k); store.set('quotaDay',''); AI.reset(); el.textContent='Key accepted — asking Gemini a test question…';
+      const t=await AI.ask([{text:'Reply with this JSON only: {"ok":true}'}]);
+      if(!t){ el.innerHTML=`<span style="color:var(--accent)">Key saved, but Gemini did not answer: ${esc(AI.lastErr||AI.dead||'unknown error')}</span>`; setStatus(); return; }
+      el.innerHTML='✓ Gemini works ('+esc(t.model)+'). Key saved on this phone.'; setStatus(); const ed=S.cur; if(ed&&!ed.cloud&&!RUNNING.has(ed.id)&&workLeft(ed)) el.innerHTML+=' Tap <b>✨ Improve with AI</b> on the edition to redo its scanned pages.'; return; }
     el.innerHTML=`<span style="color:var(--accent)">Google rejected this key (HTTP ${r.status}). Copy it again from AI Studio.</span>`;
   }catch(e){ el.innerHTML='<span style="color:var(--accent)">No connection — try again.</span>'; }
 }
@@ -845,7 +848,14 @@ const GEM='https://generativelanguage.googleapis.com/v1beta/';
 const today=()=>new Date().toISOString().slice(0,10);
 const AI={
   key:()=>store.get('gkey',''),
-  dead:'', models:null, mi:0, maxOut:65536, noThink:false, noRes:false, minuteWaits:0,
+  dead:'', models:null, mi:0, maxOut:65536, noThink:false, noRes:false, minuteWaits:0, lastErr:'',
+  state(){
+    if(!this.key()) return 'Gemini key not set — scanned pages use slow on-phone OCR. Tap ⤓ → Gemini key';
+    if(this.dead==='key') return 'Gemini rejected the key ('+this.lastErr+') — fix it in ⤓';
+    if(this.dead==='quota'||store.get('quotaDay','')===today()) return 'Gemini free quota used up for today';
+    if(this.dead==='model') return 'No Gemini model available ('+this.lastErr+')';
+    return 'Gemini on'+(this.models?' · '+this.models[this.mi]:'')+(this.lastErr?' · last error: '+this.lastErr:'');
+  },
   on(){ return !!this.key() && !this.dead && store.get('quotaDay','')!==today(); },
   reset(){ this.dead=''; this.models=null; this.mi=0; },
   async init(){
@@ -853,7 +863,7 @@ const AI={
     let names=[];
     try{
       const r=await fetch(GEM+'models?pageSize=300&key='+encodeURIComponent(this.key()));
-      if(r.status===400||r.status===401){ this.dead='key'; return; }
+      if(r.status===400||r.status===401){ this.dead='key'; this.lastErr='HTTP '+r.status+' '+(await r.text()).replace(/\s+/g,' ').slice(0,140); return; }
       const j=await r.json();
       for(const m of j.models||[]){
         const n=m.name.split('/').pop();
@@ -880,13 +890,15 @@ const AI={
       try{
         r=await fetch(GEM+'models/'+model+':generateContent?key='+encodeURIComponent(this.key()),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:gc})});
         txt=await r.text();
-      }catch(e){ onWait&&onWait(10,'No internet — retrying'); await sleep(10000); continue; }
+      }catch(e){ this.lastErr='network: '+e.message; onWait&&onWait(10,'No internet — retrying'); await sleep(10000); continue; }
       if(r.ok){
         let j; try{ j=JSON.parse(txt); }catch(e){ continue; }
         const c=(j.candidates||[])[0]; if(!c) return {text:'',finish:'BLOCKED',model};
+        this.lastErr='';
         return {text:((c.content&&c.content.parts)||[]).filter(p=>!p.thought).map(p=>p.text||'').join(''), finish:c.finishReason, model};
       }
       const msg=txt.slice(0,1500);
+      let em=''; try{ em=JSON.parse(txt).error.message||''; }catch(_){ em=txt; } this.lastErr=`HTTP ${r.status} ${model}: ${em.replace(/\s+/g,' ').slice(0,120)}`;
       console.warn('Gemini',r.status,model,msg.slice(0,300));
       if(r.status===400){
         if(/API key not valid|API_KEY_INVALID/i.test(msg)){ this.dead='key'; break; }
@@ -1161,7 +1173,7 @@ async function runEdition(ed){
       const ai=AI.on();
       const scans=ed.pages.filter(p=>p.src==='scan'&&(p.pending||(ai&&(p.ai==='todo'||p.ai==='partial'))));
       const texts=ai?ed.pages.filter(p=>p.src==='text'&&p.ai==='todo'):[];
-      return scans.concat(texts);
+      return scans.concat(texts).sort((a,b)=>a.p-b.p);   // follow the paper's page order
     };
     st.total=st.done+jobs().length; st.running=true; tick(ed);
     const busy=new Set();
@@ -1180,9 +1192,10 @@ async function runEdition(ed){
             if(!ok&&AI.on()) pg.aiFails=(pg.aiFails||0)+1;          // a real failure on this page (not quota/key)
           }
           if(ok&&pg.ai==='partial'&&wasPartial) pg.ai='done';        // retried once already; keep what we have
-          if(!ok&&pg.pending){ try{ await tessScanPage(ed,pdf,pg,say); }catch(e){ console.warn(e); pg.pending=false; pg.ocrFailed=true; if(!pg.img){ try{ pg.img=(await renderPage(pdf,pg.p,1400,true)).thumb; }catch(_){} } } }
+          if(!ok&&pg.pending&&(!AI.on()||(pg.aiFails||0)>=2)){ try{ await tessScanPage(ed,pdf,pg,say); }catch(e){ console.warn(e); pg.pending=false; pg.ocrFailed=true; if(!pg.img){ try{ pg.img=(await renderPage(pdf,pg.p,1400,true)).thumb; }catch(_){} } } }
           if(!ok&&wasPartial) pg.ai='done';
           if(!ok&&(pg.aiFails||0)>=2) pg.ai= pg.src==='text'?'skip':'failed';
+          if(!ok&&pg.pending) continue;   // Gemini gets one more try on this page
           st.done++; st.msg=`${label} ${ok?'ready':(pg.src==='text'?'kept as is':'read with on-phone OCR')}`; tick(ed); await saveEd(ed);
           await sleep(30);
 
@@ -1252,7 +1265,7 @@ async function ensureLensLines(ed, pg, hint){
   finally{ pg.lensBusy=false; }
 }
 function tick(ed){ if(S.cur===ed){ setStatus(); if($('#reader').classList.contains('hidden')) renderLib(); } }
-function tickLite(ed,p){ if(S.cur===ed){ const st=ed.status; $('#statusBar').style.width=((st.done+p)/Math.max(1,st.total)*100).toFixed(1)+'%'; $('#statusTxt').innerHTML=`<b>${esc(ed.title)}</b> — ${esc(st.msg)}<br>${st.done}/${st.total} pages · ${ed.articles.length} articles ready · keep this tab open`; } }
+function tickLite(ed,p){ if(S.cur===ed){ const st=ed.status; $('#statusBar').style.width=((st.done+p)/Math.max(1,st.total)*100).toFixed(1)+'%'; $('#statusTxt').innerHTML=`<b>${esc(ed.title)}</b> — ${esc(st.msg)}<br>${st.done}/${st.total} pages · ${ed.articles.length} articles ready · keep this tab open<br><span style="font-size:12.5px;color:${AI.on()?'var(--muted)':'var(--accent)'}">${esc(AI.state())}</span>`; } }
 
 /* ================= dates: the paper's own date vs when you added it ================= */
 const MONTHS='january february march april may june july august september october november december'.split(' ');
