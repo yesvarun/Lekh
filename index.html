@@ -160,14 +160,15 @@ a.btn{text-decoration:none;color:inherit}
 .note{font-size:12.5px;color:var(--muted);line-height:1.45}
 .btn[disabled]{opacity:.45}
 .status a{color:var(--accent)}
-@media (max-width:520px){.list{grid-template-columns:1fr}.brand small{display:none}article{padding:18px 18px 40px}}
+#topDate{font-size:10.5px;line-height:1.25;white-space:nowrap}#topDate b{font-weight:600;color:var(--ink)}
+@media (max-width:520px){.list{grid-template-columns:1fr}article{padding:18px 18px 40px}}
 </style>
 </head>
 <body data-theme="light">
 <div id="app">
   <div class="top">
     <div class="topin">
-      <div class="brand"><img src="icon.svg" alt=""><div>Lekh<small>Editorial reader</small></div></div>
+      <div class="brand"><img src="icon.svg" alt=""><div>Lekh<small id="topDate">Editorial reader</small></div></div>
       <div class="sp"></div>
       <select class="edsel" id="edSel" title="Edition"></select>
       <button class="ib" id="btnImport" title="Add today's PDF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button>
@@ -353,19 +354,23 @@ function setStatus(){
     if(ed.loading){
       h+=`<b>${esc(ed.title)}</b> · loading…`;
     } else if(st.running){
-      h+=`<b>${esc(ed.title)}</b> · ${esc(ed.date||'')}<br>${esc(st.msg||'Processing…')} · ${st.done}/${st.total} pages · ${ed.articles.length} articles so far${ed.cloud?' · scanned pages appear automatically':' · keep this tab open'}`;
+      h+=`<b>${esc(ed.date||ed.title)}</b>${ed.added?` · added ${esc(fmtAdded(ed.added))}`:''}<br>${esc(st.msg||'Processing…')} · ${st.done}/${st.total} pages · ${ed.articles.length} articles so far${ed.cloud?' · scanned pages appear automatically':' · keep this tab open'}`;
     } else {
       const aiN=ed.articles.filter(a=>a.ai).length;
-      h+=`<b>${esc(ed.title)}</b> · ${esc(ed.date||'')}<br>${ed.articles.length} articles · ${pages} pages (${pages-scans} text, ${scans} scanned)${ed.cloud?' · proofread':aiN?` · ${aiN} restored by Gemini`:''}`;
+      h+=`<b>${esc(ed.date||ed.title)}</b>${ed.added?`<br><span style="font-size:12.5px">Paper date ${esc(DATE_SRC[ed.dateSrc]||'')} · added ${esc(fmtAdded(ed.added))}</span>`:''}<br>${ed.articles.length} articles · ${pages} pages (${pages-scans} text, ${scans} scanned)${ed.cloud?' · proofread':aiN?` · ${aiN} restored by Gemini`:''}`;
     }
   } else if(!P){ h='No edition yet. Tap ⤓ to add today\'s PDF — or share it to Lekh from Telegram.'; }
+  if(ed&&ed.cloud&&!ed.loading){
+    h+=`<div style="margin-top:6px;display:flex;gap:16px;font-size:13.5px"><a href="#" data-x="hide" style="color:var(--muted)">🗑 Remove from this phone</a></div>`;
+  }
   if(ed&&!ed.cloud&&!ed.loading){
     const st=ed.status||{}; const acts=[];
     if(!st.running){
       if(ed.pages.some(p=>p.pending)) acts.push('<a href="#" data-x="resume">Resume</a>');
       else if(AI.key()&&ed.pages.some(p=>p.ai==='todo'||p.ai==='failed'||p.ai==='partial')) acts.push('<a href="#" data-x="improve">✨ Improve with AI</a>');
-      acts.push('<a href="#" data-x="del" style="color:var(--muted)">Delete</a>');
     }
+    acts.push('<a href="#" data-x="date">📅 Date</a>');
+    acts.push(`<a href="#" data-x="del" style="color:var(--muted)">🗑 Delete${st.running?' (stops it)':''}</a>`);
     if(st.msg&&!st.running&&st.msg!=='Done') h+=`<br><span style="font-size:12.5px">${esc(st.msg)}</span>`;
     if(acts.length) h+=`<div style="margin-top:6px;display:flex;gap:16px;font-size:13.5px">${acts.join('')}</div>`;
   }
@@ -492,12 +497,14 @@ async function fresh(path){
 async function loadIndex(){
   let idx;
   try{ idx=await fresh('index.json'); store.set('idx',idx); }catch(e){ idx=store.get('idx',{editions:[]}); }
+  const hidden=store.get('hiddenEds',[]);
   for(const e of idx.editions||[]){
+    if(hidden.includes(e.id)) continue;
     let ed=S.editions.find(x=>x.id===e.id);
     if(!ed){ ed={id:e.id,title:e.title,date:e.date,cloud:true,base:RAW+e.id+'/',pages:[],articles:[],loaded:false,status:{running:e.running,done:e.done,total:e.total}}; S.editions.push(ed); }
     else if(ed.cloud){ ed.status=Object.assign(ed.status||{},{running:e.running,done:e.done,total:e.total}); }
   }
-  S.editions.sort((a,b)=>((b.cloud?1:0)-(a.cloud?1:0))||String(b.id).localeCompare(String(a.id)));
+  sortEds();
   return idx;
 }
 async function loadEdition(ed, force){
@@ -763,8 +770,8 @@ const IDB={
   async pdfKeys(){ try{ return await this.tx('pdfs','readonly',s=>s.getAllKeys()); }catch(e){ return []; } },
   async delPdf(id){ try{ await this.tx('pdfs','readwrite',s=>s.delete(id)); }catch(e){} }
 };
-function serialEd(ed){ return {id:ed.id,title:ed.title,date:ed.date,name:ed.name,size:ed.size,pages:ed.pages,articles:ed.articles,status:{running:false,done:ed.status.done,total:ed.status.total,msg:ed.status.running?'Paused':ed.status.msg}}; }
-const saveEd=ed=>IDB.put(serialEd(ed));
+function serialEd(ed){ return {id:ed.id,title:ed.title,date:ed.date,name:ed.name,size:ed.size,added:ed.added,edDate:ed.edDate,dateSrc:ed.dateSrc,fileDate:ed.fileDate,pdfDate:ed.pdfDate,pages:ed.pages,articles:ed.articles,status:{running:false,done:ed.status.done,total:ed.status.total,msg:ed.status.running?'Paused':ed.status.msg}}; }
+const saveEd=ed=>ed.cancelled?Promise.resolve():IDB.put(serialEd(ed));
 
 // text-layer -> positioned lines (gutter-aware, mirrors the build pipeline)
 function textLines(items, vp){
@@ -932,6 +939,7 @@ const COMMON_RULES=`- "title": the headline exactly as printed (not a section la
 - Join words hyphenated at line ends, include the large first letter (drop cap), keep the paper's own spelling.
 - "photos": boxes of photographs, charts or illustrations that belong to the article (not adverts or logos), each [ymin, xmin, ymax, xmax] scaled 0-1000 to the image; [] if none.
 - "paper": the newspaper's name as printed in the page header or masthead (e.g. "The Hindu", "Mint"); "" if not visible.
+- "date": the issue date printed in the page header, masthead or footer (NOT dates mentioned inside articles), as YYYY-MM-DD; "" if not printed.
 - Do NOT include: mastheads, section labels, dates, page numbers, pull quotes (large text repeating a line of the article), photo captions and credits, adverts, crosswords, sudoku, weather, quizzes, cartoons.
 - Letters to the editor: one article titled "Letters to the Editor"; each letter's heading as a "## " paragraph, the writer's name and place as its own short paragraph after the letter.
 - Short news items count as articles. If an article continues from or to another page, keep what is on this page.
@@ -939,7 +947,7 @@ const COMMON_RULES=`- "title": the headline exactly as printed (not a section la
 const SCAN_PROMPT=`You are transcribing ONE scanned newspaper page (opinion / editorial pages) for a reading app.
 
 Return JSON exactly in this shape:
-{"paper":"","articles":[{"title":"","deck":"","byline":"","note":"","box":[0,0,1000,1000],"photos":[],"paragraphs":["..."]}]}
+{"paper":"","date":"","articles":[{"title":"","deck":"","byline":"","note":"","box":[0,0,1000,1000],"photos":[],"paragraphs":["..."]}]}
 
 Rules
 - Transcribe EVERY article on the page completely, word for word, following the columns as printed (an article can run over several columns).
@@ -953,7 +961,7 @@ You get:
 2. The page's text from its text layer, split into numbered BLOCKS (a block is a chunk of one column). The words are accurate but the blocks are NOT in reading order.
 
 Return JSON exactly in this shape:
-{"paper":"","articles":[{"title":"","deck":"","byline":"","note":"","blocks":[3,7,8],"photos":[],"paragraphs":["..."]}],"skip":[1,2]}
+{"paper":"","date":"","articles":[{"title":"","deck":"","byline":"","note":"","blocks":[3,7,8],"photos":[],"paragraphs":["..."]}],"skip":[1,2]}
 
 Rules
 - "blocks": ids of every block that belongs to the article, in reading order (follow the columns as printed). Put ids of blocks that are only excluded material (see below) in "skip".
@@ -1065,6 +1073,7 @@ async function aiScanPage(ed, pdf, pg, say){
   if(!ans) return false;
   const out=parseAI(ans.text); if(!out||!Array.isArray(out.articles)) return false;
   const paper=String(out.paper||'').trim(); if(paper) pg.paper=paper;
+  if(/^20\d\d-\d\d-\d\d$/.test(out.date||'')&&isoOf(+out.date.slice(0,4),+out.date.slice(5,7),+out.date.slice(8,10))&&!pg.date){ pg.date=out.date; fixEdDate(ed); }
   const arts=[];
   for(const [k,a] of out.articles.entries()){
     const paras=cleanParas(a.paragraphs); if(!a.title||aiWords(paras.join(' ')).length<40) continue;
@@ -1090,6 +1099,7 @@ async function aiTextPage(ed, pdf, pg, say){
   if(!ans) return false;
   const out=parseAI(ans.text); if(!out||!Array.isArray(out.articles)) return false;
   const paper=String(out.paper||'').trim(); if(paper) pg.paper=paper;
+  if(/^20\d\d-\d\d-\d\d$/.test(out.date||'')&&isoOf(+out.date.slice(0,4),+out.date.slice(5,7),+out.date.slice(8,10))&&!pg.date){ pg.date=out.date; fixEdDate(ed); }
   const byid=new Map(blocks.map(b=>[b.id,b])); const pool=new Set(blocks.flatMap(b=>aiWords(b.text)));
   const good=[], rej=new Set();
   for(const [k,a] of out.articles.entries()){
@@ -1126,12 +1136,13 @@ async function tessScanPage(ed, pdf, pg, say){
 }
 
 /* ---------- edition runner (resumable) ---------- */
-function edMeta(name){
-  const base=name.replace(/\.pdf$/i,'');
-  const m=base.match(/(\d{1,2})\s*[-_. ]+\s*(\d{1,2})(?:\s*[-_. ]+\s*(\d{2,4}))?(?!\d)/); const now=new Date(); let d=null;
-  if(m&&+m[2]>=1&&+m[2]<=12&&+m[1]>=1&&+m[1]<=31){ const y=m[3]?(+m[3]<100?2000+ +m[3]:+m[3]):now.getFullYear(); d=new Date(y,+m[2]-1,+m[1],12); if(!m[3]&&d-now>3*864e5) d.setFullYear(y-1); }
-  d=d||now;
-  return {title:'Editorials · '+d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}), date:d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'})};
+function fileDate(name){
+  const base=String(name||'').replace(/\.pdf$/i,'');
+  const d=datesIn(base.replace(/_/g,' '))[0]; if(d) return d;
+  const m=base.match(/(?:^|\D)(\d{1,2})\s*[-_. ]+\s*(\d{1,2})(?:\s*[-_. ]+\s*(\d{2,4}))?(?!\d)/); if(!m) return '';
+  const now=new Date(); let y=m[3]?(+m[3]<100?2000+ +m[3]:+m[3]):now.getFullYear();
+  let iso=isoOf(y,+m[2],+m[1]); if(iso&&!m[3]&&isoDay(iso)-now>3*864e5) iso=isoOf(y-1,+m[2],+m[1]);
+  return iso;
 }
 const RUNNING=new Set();
 function workLeft(ed){
@@ -1146,6 +1157,7 @@ async function runEdition(ed){
     const pdf=PDFS[ed.id]||await openPdf(ed);
     if(!pdf){ st.running=false; st.msg='The PDF is no longer on this phone — add it again to finish the remaining pages'; tick(ed); return; }
     const jobs=()=>{
+      if(ed.cancelled) return [];
       const ai=AI.on();
       const scans=ed.pages.filter(p=>p.src==='scan'&&(p.pending||(ai&&(p.ai==='todo'||p.ai==='partial'))));
       const texts=ai?ed.pages.filter(p=>p.src==='text'&&p.ai==='todo'):[];
@@ -1183,6 +1195,7 @@ async function runEdition(ed){
     st.msg= AI.dead==='quota'||store.get('quotaDay','')===today() ? `Done · Gemini's free quota ran out for today — ${left} page(s) used on-phone OCR; tap “Improve with AI” tomorrow`
           : AI.dead==='key' ? 'Done · Gemini key was not accepted — scanned pages used on-phone OCR'
           : !AI.key()&&left ? 'Done · add a free Gemini key (⤓) for much better scanned pages' : 'Done';
+    if(ed.cancelled) return;
     tick(ed); await saveEd(ed); toast('Edition ready ✓');
   }catch(err){
     console.error(err); st.running=false; st.msg='Stopped: '+err.message+' — tap Resume'; tick(ed); saveEd(ed);
@@ -1191,15 +1204,15 @@ async function runEdition(ed){
 async function importPdf(file){
   const dup=S.editions.find(e=>!e.cloud&&e.name===file.name&&e.size===file.size);
   if(dup){ selectEdition(dup.id); toast('Already added — opening it'); if(workLeft(dup)) runEdition(dup); return; }
-  const meta=edMeta(file.name||'Editorial.pdf');
-  const ed={id:'imp-'+Date.now(), title:meta.title, date:meta.date, name:file.name, size:file.size, pages:[], articles:[], cloud:false, status:{running:true,done:0,total:1,msg:'Opening PDF…'}};
-  S.editions.unshift(ed); selectEdition(ed.id);
+  const ed={id:'imp-'+Date.now(), added:Date.now(), fileDate:fileDate(file.name), name:file.name, size:file.size, pages:[], articles:[], cloud:false, status:{running:true,done:0,total:1,msg:'Opening PDF…'}};
+  S.editions.unshift(ed); fixEdDate(ed); selectEdition(ed.id);
   keepAwake(true);
   try{
     await pdfLib();
     const buf=await file.arrayBuffer();
     const pdf=PDFS[ed.id]=await pdfjsLib.getDocument(pdfOpts(buf.slice(0))).promise;
     IDB.putPdf(ed.id, new Blob([buf],{type:'application/pdf'})).then(async ok=>{ if(!ok) return; const keep=S.editions.filter(e=>!e.cloud).slice(0,4).map(e=>e.id); for(const k of await IDB.pdfKeys()) if(!keep.includes(k)) IDB.delPdf(k); });
+    try{ const md=await pdf.getMetadata(); const c=String((md.info&&md.info.CreationDate)||'').match(/(20\d\d)(\d\d)(\d\d)/); if(c) ed.pdfDate=isoOf(+c[1],+c[2],+c[3]); }catch(e){}
     ed.status.total=pdf.numPages; ed.status.msg='Reading text pages…'; tick(ed);
     const words=new Set(); const tpages=[];
     for(let i=1;i<=pdf.numPages;i++){
@@ -1212,7 +1225,7 @@ async function importPdf(file){
     for(const tp of tpages){
       const thumb=await renderPage(pdf,tp.i,1400,true);
       const pg={p:tp.i,w:tp.vp.width,h:tp.vp.height,src:'text',lines:tp.lines.map(l=>[l.x0,l.y0,l.x1,l.y1,l.t]),img:thumb.thumb,ai:'todo'};
-      ed.pages.push(pg);
+      pg.date=headerDate(pg); ed.pages.push(pg); fixEdDate(ed);
       const r=Segment.segmentPage({w:pg.w,h:pg.h,src:'text',lines:tp.lines,imgs:[]},{},w=>words.has(w));
       setPageArticles(ed,tp.i,finishArticles(r.articles,tp.i,ed,'text',words));
       ed.status.done++; ed.status.msg=`Text page ${tp.i} ready`; tick(ed);
@@ -1241,12 +1254,69 @@ async function ensureLensLines(ed, pg, hint){
 function tick(ed){ if(S.cur===ed){ setStatus(); if($('#reader').classList.contains('hidden')) renderLib(); } }
 function tickLite(ed,p){ if(S.cur===ed){ const st=ed.status; $('#statusBar').style.width=((st.done+p)/Math.max(1,st.total)*100).toFixed(1)+'%'; $('#statusTxt').innerHTML=`<b>${esc(ed.title)}</b> — ${esc(st.msg)}<br>${st.done}/${st.total} pages · ${ed.articles.length} articles ready · keep this tab open`; } }
 
+/* ================= dates: the paper's own date vs when you added it ================= */
+const MONTHS='january february march april may june july august september october november december'.split(' ');
+function isoOf(y,m,d){ const t=new Date(Date.UTC(y,m-1,d)); return (y>2000&&t.getUTCMonth()===m-1&&t.getUTCDate()===d)?t.toISOString().slice(0,10):''; }
+function datesIn(text){
+  const out=[], mon='(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  const mi=s=>MONTHS.findIndex(m=>m.startsWith(s.toLowerCase().slice(0,3)))+1;
+  for(const m of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?,?\\s+(20\\d\\d)\\b`,'gi'))) out.push(isoOf(+m[3],mi(m[2]),+m[1]));
+  for(const m of text.matchAll(new RegExp(`\\b${mon}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(20\\d\\d)\\b`,'gi'))) out.push(isoOf(+m[3],mi(m[1]),+m[2]));
+  for(const m of text.matchAll(/\b(\d{1,2})[.\/-](\d{1,2})[.\/-](20\d\d)\b/g)) out.push(isoOf(+m[3],+m[2],+m[1]));
+  return out.filter(Boolean);
+}
+const mode=list=>{ const c={}; let best='',n=0; for(const v of list){ c[v]=(c[v]||0)+1; if(c[v]>n){ n=c[v]; best=v; } } return best; };
+// issue date printed in a text page's header/footer lines (not dates inside articles)
+function headerDate(pg){
+  const top=(pg.lines||[]).filter(l=>l[3]<0.1*pg.h||l[1]>0.95*pg.h).map(l=>l[4]).join(' \n ');
+  return mode(datesIn(top));
+}
+const isoDay=iso=>new Date(iso+'T12:00:00');
+const fmtDay=(iso,o)=>isoDay(iso).toLocaleDateString('en-IN',o||{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+const fmtAdded=t=>{ const d=new Date(t), now=new Date(); const sameDay=d.toDateString()===now.toDateString(); return (sameDay?'today':d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}))+', '+d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}); };
+const edISO=e=>e.edDate||(/^\d{4}-\d\d-\d\d/.test(e.id)?e.id.slice(0,10):'');
+const DATE_SRC={paper:'printed in the paper',file:'from the file name',pdf:'from the PDF file',upload:'not found — set it with 📅',manual:'set by you'};
+// decide the edition's date: the paper's own date wins; then file name, PDF info, upload day
+function fixEdDate(ed){
+  if(ed.cloud) return;
+  if(ed.dateSrc!=='manual'){
+    const added=ed.added||Date.now();
+    const ok=iso=>{ const t=isoDay(iso).getTime(); return t>added-60*864e5&&t<added+3*864e5; };
+    const p=mode(ed.pages.map(pg=>pg.date).filter(v=>v&&ok(v)));
+    if(p){ ed.edDate=p; ed.dateSrc='paper'; }
+    else if(ed.fileDate&&ok(ed.fileDate)){ ed.edDate=ed.fileDate; ed.dateSrc='file'; }
+    else if(ed.pdfDate&&ok(ed.pdfDate)){ ed.edDate=ed.pdfDate; ed.dateSrc='pdf'; }
+    else { const d=new Date(added); ed.edDate=isoOf(d.getFullYear(),d.getMonth()+1,d.getDate()); ed.dateSrc='upload'; }
+  }
+  const old=ed.title;
+  ed.title='Editorials · '+fmtDay(ed.edDate,{day:'numeric',month:'short'});
+  ed.date=fmtDay(ed.edDate,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  if(old!==ed.title){ sortEds(); renderEdSel(); }
+}
+function sortEds(){ S.editions.sort((a,b)=>edISO(b).localeCompare(edISO(a))||(b.added||0)-(a.added||0)); }
+function renderTopDate(){
+  const e=S.cur, el=$('#topDate'); if(!el) return;
+  if(!e){ el.textContent='Editorial reader'; return; }
+  const iso=edISO(e);
+  const paper=iso?'Paper <b>'+fmtDay(iso,{weekday:'short',day:'numeric',month:'short'})+'</b>':'';
+  el.innerHTML=paper+(e.added?'<br>Added '+fmtAdded(e.added):'');
+}
+function pickDate(ed){
+  const inp=document.createElement('input'); inp.type='date'; inp.value=edISO(ed); inp.style.cssText='position:fixed;left:50%;top:40%;opacity:0;width:1px;height:1px';
+  document.body.append(inp);
+  inp.onchange=()=>{ if(inp.value){ ed.edDate=inp.value; ed.dateSrc='manual'; fixEdDate(ed); sortEds(); renderEdSel(); setStatus(); saveEd(ed); toast('Date set to '+fmtDay(inp.value)); } inp.remove(); };
+  inp.onblur=()=>setTimeout(()=>inp.remove(),500);
+  try{ inp.showPicker(); }catch(e){ inp.focus(); inp.click(); }
+}
+
 /* ================= editions ================= */
 function edLabel(e){
-  if(e.cloud){ const d=new Date(e.id.slice(0,10)+'T12:00:00'); const lab=isNaN(d)?e.id:d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}); return 'Editorials · '+lab+(e.status&&e.status.running?' ⏳':''); }
-  return '📱 '+e.title;
+  const iso=edISO(e); const lab=iso?fmtDay(iso,{weekday:'short',day:'numeric',month:'short'}):e.title;
+  const twin=S.editions.filter(x=>edISO(x)===iso).length>1&&e.added;
+  return (e.cloud?'☁ ':'')+lab+(twin?' · '+new Date(e.added).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):'')+(e.status&&e.status.running?' ⏳':'');
 }
 function renderEdSel(){
+  renderTopDate();
   $('#edSel').innerHTML=S.editions.map(e=>`<option value="${esc(e.id)}" ${S.cur&&S.cur.id===e.id?'selected':''}>${esc(edLabel(e))}</option>`).join('');
 }
 async function selectEdition(id){
@@ -1261,10 +1331,13 @@ $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button'); if(!
 $('#lib').addEventListener('click',e=>{const c=e.target.closest('.card'); if(c) return openArticle(c.dataset.id); const p=e.target.closest('.pcard'); if(p){ const pg=S.cur.pages.find(x=>x.p===+p.dataset.p); if(pg&&pg.pending) return toast('Still scanning this page…'); location.hash='lens-'+p.dataset.p;} });
 let qT; $('#q').addEventListener('input',e=>{clearTimeout(qT); qT=setTimeout(()=>{S.q=e.target.value; renderLib();},150);});
 $('#status').addEventListener('click',async e=>{
-  const x=e.target.closest('[data-x]'); if(!x) return; e.preventDefault(); const ed=S.cur; if(!ed||ed.cloud) return;
+  const x=e.target.closest('[data-x]'); if(!x) return; e.preventDefault(); const ed=S.cur; if(!ed) return;
+  if(x.dataset.x==='hide'&&ed.cloud){ if(!confirm('Remove “'+(ed.date||ed.title)+'” from this phone?\n(It stays on GitHub.)')) return; const hd=store.get('hiddenEds',[]); hd.push(ed.id); store.set('hiddenEds',hd); S.editions=S.editions.filter(z=>z!==ed); selectEdition((S.editions[0]||{}).id); return; }
+  if(ed.cloud) return;
+  if(x.dataset.x==='date') return pickDate(ed);
   if(x.dataset.x==='resume') runEdition(ed);
   if(x.dataset.x==='improve'){ store.set('quotaDay',''); AI.reset(); ed.pages.forEach(p=>{ if(p.ai==='failed'||p.ai==='partial'){ p.ai='todo'; p.aiFails=0; } }); runEdition(ed); }
-  if(x.dataset.x==='del'){ if(!confirm('Delete “'+ed.title+'” from this phone?')) return; await IDB.del(ed.id); delete PDFS[ed.id]; S.editions=S.editions.filter(z=>z!==ed); selectEdition((S.editions[0]||{}).id); }
+  if(x.dataset.x==='del'){ if(!confirm('Delete “'+(ed.date||ed.title)+'” from this phone?')) return; ed.cancelled=true; await IDB.del(ed.id); delete PDFS[ed.id]; S.editions=S.editions.filter(z=>z!==ed); selectEdition((S.editions[0]||{}).id); }
 });
 $('#btnSettings').onclick=settingsSheet; $('#rSettings').onclick=settingsSheet;
 $('#btnImport').onclick=()=>{ if(S.pending&&S.pending.err){ S.pending=null; setStatus(); } addSheet(); };
@@ -1312,7 +1385,7 @@ document.addEventListener('keydown',e=>{
   if(S.pending&&S.pending.err){ S.pending=null; store.set('pending',null); }
   const locals=(await IDB.all()).sort((a,b)=>b.id.localeCompare(a.id));
   for(const e of locals){ e.cloud=false; e.status=e.status||{}; e.status.running=false; e.status.done=e.status.done||0; }
-  S.editions=locals.concat(S.editions.filter(e=>e.cloud));
+  S.editions=locals.concat(S.editions.filter(e=>e.cloud)); locals.forEach(fixEdDate); sortEds();
   const want=store.get('ed',null);
   await selectEdition(S.editions.some(e=>e.id===want)?want:(S.editions[0]||{}).id);
   route();
