@@ -69,3 +69,18 @@ You can re-run it from there (*Run workflow*, paste the `inbox-…` branch name)
 **GitHub processor (optional, advanced):** ⤓ → *Advanced: GitHub processor* needs a fine-grained token
 (Contents + Actions: Read and write) and the `GEMINI_API_KEY` repo secret. It processes the PDF on GitHub
 Actions with 300-dpi Tesseract + Gemini and publishes the edition to the `data` branch so any device can read it.
+
+## Android app (APK)
+
+Download: **https://github.com/yesvarun/Lekh/releases/download/apk-latest/Lekh.apk** (rebuilt by
+*Build Android APK* whenever `android/` changes, or run it by hand from Actions).
+
+It is a Trusted Web Activity: it opens the live app in Chrome's engine, so editions, the Gemini key and
+Kosh words are shared with Chrome, and app updates come from the website — the APK itself rarely needs
+updating. *Share → Lekh* works for PDFs.
+
+To hide the thin address bar at the top, the domain must vouch for the app: create a repo named
+`yesvarun.github.io` with `.nojekyll` and `.well-known/assetlinks.json` holding the APK's SHA-256 signing
+fingerprint. That needs a fixed signing key (repo secrets `LEKH_KEYSTORE_B64`, `LEKH_KEY_PASSWORD`);
+without them each build is signed with a throwaway key (remove the old app before installing a new build —
+nothing is lost, the data lives in Chrome).
