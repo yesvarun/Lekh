@@ -15,10 +15,24 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - name: Signing key (optional repo secret)
-        env: { KS: '${{ secrets.LEKH_KEYSTORE_B64 }}' }
+      - name: Signing key (fixed once the LEKH_KEY_PASSWORD secret exists)
+        env: { PW: '${{ secrets.LEKH_KEY_PASSWORD }}' }
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/lekh.jks"; echo "LEKH_KEYSTORE_FILE=$RUNNER_TEMP/lekh.jks" >> "$GITHUB_ENV"; fi
+          if [ -z "$PW" ]; then echo "No LEKH_KEY_PASSWORD secret yet: signing with a throwaway key"; exit 0; fi
+          if [ ! -f android/lekh-release.jks ]; then
+            # created once; the key file is encrypted with the password, which lives only in the repo secret
+            keytool -genkeypair -keystore android/lekh-release.jks -storetype PKCS12 -alias lekh -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass "$PW" -keypass "$PW" -dname "CN=Lekh, O=yesvarun, C=IN"
+            git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -f android/lekh-release.jks
+            git commit -m "Lekh signing key (password-protected; the password is a repo secret)"
+            git push
+          fi
+          echo "LEKH_KEYSTORE_FILE=$PWD/android/lekh-release.jks" >> "$GITHUB_ENV"
+          FP=$(keytool -list -v -keystore android/lekh-release.jks -storepass "$PW" | sed -n 's/.*SHA256: *//p' | head -1)
+          echo "FINGERPRINT=$FP" >> "$GITHUB_ENV"
+          printf '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.yesvarun.lekh","sha256_cert_fingerprints":["%s"]}}]\n' "$FP" > assetlinks.json
+          cat assetlinks.json
       - name: Build signed APK
         working-directory: android
         env: { LEKH_KEY_PASSWORD: '${{ secrets.LEKH_KEY_PASSWORD }}' }
@@ -27,9 +41,12 @@ jobs:
         run: cp android/app/build/outputs/apk/release/app-release.apk Lekh.apk
       - uses: actions/upload-artifact@v4
         with: { name: Lekh-apk, path: Lekh.apk }
+      - uses: actions/upload-artifact@v4
+        if: env.FINGERPRINT != ''
+        with: { name: assetlinks, path: assetlinks.json }
       - name: Publish as the "latest" download
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release delete apk-latest --yes --cleanup-tag || true
           gh release create apk-latest Lekh.apk --title "Lekh Android app (build ${{ github.run_number }})" \
-            --notes "Install Lekh.apk on your phone. Download link that always points to the newest build: https://github.com/${{ github.repository }}/releases/download/apk-latest/Lekh.apk" --latest
+            --notes "Signing key SHA-256: ${FINGERPRINT:-throwaway key}. Install Lekh.apk on your phone. Download link that always points to the newest build: https://github.com/${{ github.repository }}/releases/download/apk-latest/Lekh.apk" --latest
